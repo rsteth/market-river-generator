@@ -142,13 +142,16 @@ def run_pipeline(request: RunRequest, dependencies: PipelineDependencies) -> Run
     try:
         now = parse_timestamp(created_at)
         scheduled_at = parse_timestamp(request.scheduled_at) if request.scheduled_at is not None else now
-        decision = assess_slot(slot, scheduled_at, now)
+        exchange_relative_close = request.scheduled_at is not None
+        decision = assess_slot(slot, scheduled_at, now, exchange_relative_close=exchange_relative_close)
         session_date = decision.session_date.isoformat()
         run_id = dependencies.new_run_id(request, created_at)
 
         def skip(reason: str) -> RunResult:
             context = {"_slot": slot, "_reason": reason, "_session_date": session_date}
-            expected = reason in {"market_closed", "outside_session", "before_close_data_buffer"}
+            expected = reason in {
+                "market_closed", "outside_session", "before_close_data_buffer", "not_scheduled_exchange_close",
+            }
             duplicate = reason == "paid_slot_already_claimed"
             if expected:
                 logger.info("market slot skipped by calendar", extra=context)
@@ -206,7 +209,9 @@ def run_pipeline(request: RunRequest, dependencies: PipelineDependencies) -> Run
         prompt_load_ms = _elapsed_ms(prompt_load_started)
 
         # Do not start late if data or template resolution used up the slot window.
-        after_fetch = assess_slot(slot, scheduled_at, parse_timestamp(dependencies.now()))
+        after_fetch = assess_slot(
+            slot, scheduled_at, parse_timestamp(dependencies.now()), exchange_relative_close=exchange_relative_close,
+        )
         if after_fetch.skip_reason:
             return skip(after_fetch.skip_reason)
         if dependencies.image_provider.name in {"replicate", "fal"}:

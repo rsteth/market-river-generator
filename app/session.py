@@ -11,8 +11,9 @@ from app.contracts import MarketSnapshot
 NEW_YORK = ZoneInfo("America/New_York")
 MAX_SCHEDULE_DELAY = timedelta(minutes=20)
 CLOSE_DATA_BUFFER = timedelta(minutes=10)
-CLOSE_POLL_SECONDS = 30
-CLOSE_FETCH_ATTEMPTS = 3
+SCHEDULED_CLOSE_OFFSET = timedelta(minutes=20)
+CLOSE_POLL_SECONDS = 60
+CLOSE_FETCH_ATTEMPTS = 6
 
 
 @dataclass(frozen=True)
@@ -40,7 +41,9 @@ def _session_hours(session_date: date) -> tuple[datetime, datetime] | None:
     return row.market_open.to_pydatetime(), row.market_close.to_pydatetime()
 
 
-def assess_slot(slot: str, scheduled_at: datetime, now: datetime) -> SlotDecision:
+def assess_slot(
+    slot: str, scheduled_at: datetime, now: datetime, *, exchange_relative_close: bool = False,
+) -> SlotDecision:
     session_date = scheduled_at.astimezone(NEW_YORK).date()
     deadline = scheduled_at + MAX_SCHEDULE_DELAY
     if now < scheduled_at:
@@ -57,6 +60,8 @@ def assess_slot(slot: str, scheduled_at: datetime, now: datetime) -> SlotDecisio
     elif slot == "close":
         if scheduled_at < closes + CLOSE_DATA_BUFFER:
             return SlotDecision(session_date, deadline, "before_close_data_buffer")
+        if exchange_relative_close and scheduled_at != closes + SCHEDULED_CLOSE_OFFSET:
+            return SlotDecision(session_date, deadline, "not_scheduled_exchange_close")
     else:
         raise ValueError(f"unknown market slot: {slot}")
     return SlotDecision(session_date, deadline)

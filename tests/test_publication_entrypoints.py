@@ -32,8 +32,8 @@ class PublicationEntrypointTests(TestCase):
         self.addCleanup(lambda: setattr(root_logger, "handlers", handlers))
         self.addCleanup(root_logger.setLevel, level)
 
-    def worker(self, day, slot, *, failure=False, duplicate=False, stale=False):
-        intended = occurrence(day, slot)
+    def worker(self, day, slot, *, failure=False, duplicate=False, stale=False, candidate=None):
+        intended = occurrence(day, slot, candidate)
         market = Mock()
         snapshot = FakeMarketData().fetch_snapshot()
         bar_date = "2026-11-25" if stale else day
@@ -110,6 +110,10 @@ class PublicationEntrypointTests(TestCase):
             self.assertEqual(image.calls, [])
             self.assertEqual(publisher.events, [])
             records.extend(emitted)
+        _, emitted, market, _, publisher, _ = self.worker("2026-11-26", "close", candidate=0)
+        market.fetch_snapshot.assert_not_called()
+        publisher.claim_paid_slot.assert_not_called()
+        records.extend(emitted)
         code, emitted, _ = self.watchdog("2026-11-26", records)
         self.assertEqual(code, 0)
         results = [r for r in emitted if r["message"] == "publication watchdog result"]
@@ -130,6 +134,10 @@ class PublicationEntrypointTests(TestCase):
                 publisher.claim_paid_slot.assert_called_once()
                 self.assertEqual(len(image.calls), 1)
             records.extend(emitted)
+        _, emitted, market, _, publisher, _ = self.worker("2026-11-27", "close", candidate=-1)
+        market.fetch_snapshot.assert_not_called()
+        publisher.claim_paid_slot.assert_not_called()
+        records.extend(emitted)
         code, emitted, _ = self.watchdog("2026-11-27", records)
         self.assertEqual(code, 0)
         results = {r["slot"]: (r["status"], r["alarm"]) for r in emitted if "alarm" in r}

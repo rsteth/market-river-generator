@@ -20,7 +20,8 @@ locals {
       cron = "cron(15 10 ? * MON-FRI *)"
     }
     close = {
-      cron = "cron(20 13 ? * MON-FRI *)"
+      # Candidate times for 10:00 and 13:00 Pacific exchange closes.
+      cron = "cron(20 10,13 ? * MON-FRI *)"
     }
   }
 }

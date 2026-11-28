@@ -108,12 +108,44 @@ class ScheduledPipelineTests(TestCase):
     def test_regular_day_keeps_all_slots_and_half_day_drops_midday(self) -> None:
         for day, allowed_slots in (("25", ("open", "midday", "close")), ("27", ("open", "close"))):
             self.data.fetch_snapshot.return_value = self.snapshot(f"2026-11-{day}")
-            for slot, time in (("open", "14:45"), ("midday", "18:15"), ("close", "21:20")):
+            close_at = "18:20" if day == "27" else "21:20"
+            for slot, time in (("open", "14:45"), ("midday", "18:15"), ("close", close_at)):
                 result = self.execute(slot, f"2026-11-{day}T{time}:00Z")
                 self.assertTrue(result.succeeded)
                 self.assertEqual(result.skip_reason, None if slot in allowed_slots else "outside_session")
         self.assertEqual([item["slot"] for item in self.image.calls], ["open", "midday", "close", "open", "close"])
         self.assertEqual(self.data.fetch_snapshot.call_count, 5)
+
+    def test_nonmatching_close_candidates_never_fetch_or_claim(self) -> None:
+        for at, reason in (
+            ("2026-11-25T18:20:00Z", "before_close_data_buffer"),
+            ("2026-11-27T21:20:00Z", "not_scheduled_exchange_close"),
+        ):
+            result = self.execute("close", at)
+            self.assertTrue(result.succeeded)
+            self.assertEqual(result.skip_reason, reason)
+        self.data.fetch_snapshot.assert_not_called()
+        self.publisher.claim_paid_slot.assert_not_called()
+        self.assertEqual(self.image.calls, [])
+        self.assertEqual(self.publisher.events, [])
+
+    def test_second_variant_failure_leaves_first_staged_without_publishing_either_feed(self) -> None:
+        self.data.fetch_snapshot.return_value = self.snapshot("2026-11-27")
+        generate = self.image.generate_image
+
+        def fail_second(**kwargs):
+            if kwargs["run_id"].endswith("-cloudy"):
+                raise TimeoutError("simulated provider failure")
+            return generate(**kwargs)
+
+        self.image.generate_image = Mock(side_effect=fail_second)
+        with self.assertLogs("app.pipeline", level="ERROR"):
+            result = self.execute("close", "2026-11-27T18:20:00Z", weather=("sunny", "cloudy", "rainy"))
+        self.assertFalse(result.succeeded)
+        self.assertEqual([item.weather for item in self.publisher.successes], ["sunny"])
+        self.assertFalse(any("manifest" in event for event in self.publisher.events))
+        self.assertEqual(self.image.generate_image.call_count, 2)
+        self.assertEqual(len(self.publisher.failures), 1)
 
     def test_close_catches_up_with_only_market_reads_and_then_claims_once(self) -> None:
         yesterday = self.snapshot("2026-11-25")
@@ -128,7 +160,7 @@ class ScheduledPipelineTests(TestCase):
             original_sleep(seconds)
 
         self.deps = replace(self.deps, sleep=sleep_without_claim)
-        result = self.execute("close", "2026-11-27T21:20:00Z")
+        result = self.execute("close", "2026-11-27T18:20:00Z")
         self.assertTrue(result.succeeded)
         self.assertEqual(result.skip_reason, None)
         self.assertEqual(held_counts, [0, 0])
@@ -136,10 +168,11 @@ class ScheduledPipelineTests(TestCase):
 
     def test_stale_close_exhausts_data_only_attempts_and_leaves_no_claim(self) -> None:
         self.data.fetch_snapshot.return_value = self.snapshot("2026-11-27", qqq_date="2026-11-25")
-        result = self.execute("close", "2026-11-27T21:20:00Z")
+        result = self.execute("close", "2026-11-27T18:20:00Z")
         self.assertEqual(result.skip_reason, "close_data_unavailable")
         self.assertFalse(result.succeeded)
-        self.assertEqual(self.data.fetch_snapshot.call_count, 3)
+        self.assertEqual(self.data.fetch_snapshot.call_count, 6)
+        self.assertEqual(self.now, parse_timestamp("2026-11-27T18:25:00Z"))
         self.publisher.claim_paid_slot.assert_not_called()
         self.prompts.load_template.assert_not_called()
         self.assertEqual(self.image.calls, [])
@@ -153,7 +186,7 @@ class ScheduledPipelineTests(TestCase):
 
     def test_catchup_near_deadline_does_not_poll_or_claim(self) -> None:
         self.data.fetch_snapshot.return_value = self.snapshot("2026-11-25")
-        result = self.execute("close", "2026-11-27T21:20:00Z", "2026-11-27T21:39:55Z")
+        result = self.execute("close", "2026-11-27T18:20:00Z", "2026-11-27T18:39:55Z")
         self.assertEqual(result.skip_reason, "close_data_unavailable")
         self.data.fetch_snapshot.assert_called_once()
         self.publisher.claim_paid_slot.assert_not_called()
@@ -174,10 +207,10 @@ class ScheduledPipelineTests(TestCase):
         self.data.fetch_snapshot.return_value = self.snapshot("2026-11-27")
         self.image.generate_image = Mock(side_effect=TimeoutError("provider outcome unknown"))
         with self.assertLogs("app.pipeline", level="ERROR"):
-            first = self.execute("close", "2026-11-27T21:20:00Z")
+            first = self.execute("close", "2026-11-27T18:20:00Z")
         self.assertFalse(first.succeeded)
         after = list(self.publisher.events)
-        next_attempt = self.execute("close", "2026-11-27T21:20:00Z", "2026-11-27T21:25:00Z", ("cloudy",))
+        next_attempt = self.execute("close", "2026-11-27T18:20:00Z", "2026-11-27T18:25:00Z", ("cloudy",))
         self.assertEqual(next_attempt.skip_reason, "paid_slot_already_claimed")
         self.image.generate_image.assert_called_once()
         self.assertEqual(self.publisher.events, after)

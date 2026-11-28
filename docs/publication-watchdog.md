@@ -33,6 +33,14 @@ this is a notification signal, not a persistent incident ledger. CloudWatch
 may retain sparse datapoints in its evaluation range. If errors occur in a
 run that eventually publishes, `RunFailures` still reports them separately.
 
+## Exchange-relative close schedule
+
+The original rollout below used a single 13:20 Pacific close. With exchange-relative close enabled in source, the same named Scheduler resource starts close candidates at 10:20 and 13:20 Pacific on weekdays. The worker accepts only the time that is twenty minutes after the NYSE calendar close. The other candidate exits before market reads, S3 claims or rendering. The two starts share the existing date/slot paid claim; a stale-data attempt never acquires it. The worker polls only market data, for up to six attempts one minute apart within the existing twenty-minute deadline.
+
+The watchdog matches each candidate by intended timestamp and keeps the existing single logical close alarm. A success at one candidate cannot hide a missed execution, wrong skip, or unexpected publication at the other. If both correctly skip on an open session with an unsupported closing hour, it reports `no_eligible_close_schedule`. The 15:20 watchdog cutoff and alarm names do not change. The extra weekday invocation is a Fargate start, not an extra paid render.
+
+Release and roll back the worker and watchdog image together with the close cron during an idle window. Before applying, review that the existing close resource only changes in place, that open and midday cron times are unchanged, and that claim permissions and alarm actions are not changed. No missed render is replayed as part of the release.
+
 ## Rollout / verification (no generation required)
 
 1. Apply this patch to the post-PR-1 source. Run `python -m unittest tests.test_publication_watchdog tests.test_market_schedule` with the pinned

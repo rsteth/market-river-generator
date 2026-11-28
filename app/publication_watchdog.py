@@ -14,7 +14,7 @@ from app.session import NEW_YORK, assess_slot, parse_timestamp
 
 PACIFIC = ZoneInfo("America/Los_Angeles")
 PUBLICATION_GRACE = timedelta(hours=2)
-SCHEDULE_PATTERN = re.compile(r"cron\((\d{1,2}) (\d{1,2}) \? \* MON-FRI \*\)")
+SCHEDULE_PATTERN = re.compile(r"cron\((\d{1,2}) (\d{1,2}(?:,\d{1,2})*) \? \* MON-FRI \*\)")
 logger = get_logger(__name__)
 
 
@@ -25,7 +25,7 @@ class Outcome:
     expected_skip: str | None = None
 
 
-def scheduled_slots(day: datetime, schedules: Mapping[str, str]) -> dict[str, datetime]:
+def scheduled_slots(day: datetime, schedules: Mapping[str, str]) -> dict[str, tuple[datetime, ...]]:
     """Derive occurrence timestamps from the same Terraform cron expressions."""
     local = day.astimezone(PACIFIC)
     if set(schedules) != {"open", "midday", "close"}:
@@ -35,8 +35,13 @@ def scheduled_slots(day: datetime, schedules: Mapping[str, str]) -> dict[str, da
         match = SCHEDULE_PATTERN.fullmatch(expression)
         if not match:
             raise ValueError(f"unsupported publication schedule: {expression}")
-        minute, hour = map(int, match.groups())
-        slots[slot] = local.replace(hour=hour, minute=minute, second=0, microsecond=0)
+        minute, hours = match.groups()
+        slots[slot] = tuple(
+            local.replace(hour=hour, minute=int(minute), second=0, microsecond=0)
+            for hour in sorted({int(value) for value in hours.split(",")})
+        )
+        if slot != "close" and len(slots[slot]) != 1:
+            raise ValueError(f"unsupported publication schedule: {expression}")
     return slots
 
 
@@ -57,11 +62,15 @@ def matching_records(
     return matched
 
 
-def classify(slot: str, scheduled_at: datetime, records: Iterable[Mapping[str, Any]]) -> Outcome:
+def classify(
+    slot: str, scheduled_at: datetime, records: Iterable[Mapping[str, Any]],
+) -> Outcome:
     """Use the intended time, never the time of a delayed worker or verifier."""
     if scheduled_at.astimezone(PACIFIC).weekday() >= 5:
         return Outcome("weekend_no_schedule", 0)
-    expected = assess_slot(slot, scheduled_at, scheduled_at).skip_reason
+    expected = assess_slot(
+        slot, scheduled_at, scheduled_at, exchange_relative_close=True,
+    ).skip_reason
     evidence = list(records)
     if not evidence:
         # Scheduler still launches the worker on closed weekdays. No log means
@@ -109,16 +118,33 @@ def check_day(
     check_at: datetime, now: datetime,
 ) -> dict[str, Outcome]:
     slots = scheduled_slots(check_at, schedules)
-    if now < check_at or check_at < max(slots.values()) + PUBLICATION_GRACE:
+    all_times = [timestamp for times in slots.values() for timestamp in times]
+    if now < check_at or check_at < max(all_times) + PUBLICATION_GRACE:
         raise ValueError("watchdog invoked before publication grace elapsed")
     # A retry audits the date originally scheduled, not whichever day it starts.
     # Bound reads to the original daily cutoff, allowing later delivery of logs
     # whose event timestamps were within the original window.
-    records = [] if check_at.astimezone(PACIFIC).weekday() >= 5 else read_records(logs, group, min(slots.values()), check_at)
-    return {
-        slot: classify(slot, timestamp, matching_records(records, app_name=app_name, slot=slot, scheduled_at=timestamp))
-        for slot, timestamp in slots.items()
-    }
+    records = [] if check_at.astimezone(PACIFIC).weekday() >= 5 else read_records(logs, group, min(all_times), check_at)
+    results = {}
+    for slot, times in slots.items():
+        outcomes = [
+            classify(
+                slot, timestamp, matching_records(records, app_name=app_name, slot=slot, scheduled_at=timestamp),
+            )
+            for timestamp in times
+        ]
+        if slot == "close" and all(
+            outcome.expected_skip in {"before_close_data_buffer", "not_scheduled_exchange_close"}
+            for outcome in outcomes
+        ) and not any(outcome.alarm for outcome in outcomes):
+            results[slot] = Outcome("no_eligible_close_schedule", 1)
+            continue
+        # Keep one alarm per logical slot. A healthy occurrence cannot hide a
+        # missed one; prefer reporting an eligible occurrence's failure.
+        results[slot] = max(
+            outcomes, key=lambda item: (item.alarm, item.expected_skip is None),
+        )
+    return results
 
 
 def main() -> int:
