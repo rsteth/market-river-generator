@@ -271,10 +271,10 @@ class ScheduleBoundaryTests(TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)
             args = dict(prompt_result=prompt, run_id="x", output_dir=path, slot="close", market_mood="test", volatility_mood="test")
-            with patch("replicate.run", side_effect=TimeoutError("uncertain")) as replicate:
+            with patch("replicate.model.ModelsPredictions.create", side_effect=TimeoutError("uncertain")) as prediction_create:
                 with self.assertRaises(TimeoutError):
                     ReplicateImageProvider(make_settings(path)).generate_image(**args)
-                replicate.assert_called_once()
+                prediction_create.assert_called_once()
             with patch.dict("os.environ", {"FAL_KEY":"not-a-real-key"}, clear=True):
                 with patch("requests.post", side_effect=requests.Timeout("uncertain")) as fal:
                     with self.assertRaises(requests.Timeout):

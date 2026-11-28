@@ -91,7 +91,7 @@ class PublicationEntrypointTests(TestCase):
         with (
             patch.dict(os.environ, env, clear=True), patch("boto3.client", return_value=logs) as client,
             patch("app.publication_watchdog.datetime", wraps=datetime) as clock,
-            patch("replicate.run") as paid_generation, redirect_stdout(output),
+            patch("replicate.model.ModelsPredictions.create") as paid_generation, redirect_stdout(output),
         ):
             clock.now.return_value = cutoff + timedelta(days=1 if late else 0)
             code = watchdog_main()

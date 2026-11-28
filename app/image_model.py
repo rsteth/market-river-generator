@@ -4,20 +4,27 @@ import html
 import mimetypes
 import tempfile
 import textwrap
+import time
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import TYPE_CHECKING, Protocol
 from urllib.parse import urljoin, urlsplit
 
 from app.config import Settings
+from app.logging_utils import get_logger
 from app.prompts import PromptResult
 from app.retry import retry_call
+
+if TYPE_CHECKING:
+    from replicate.prediction import Prediction
 
 
 FAL_DOWNLOAD_DOMAINS = ("fal.media",)
 REPLICATE_DOWNLOAD_DOMAINS = ("replicate.delivery", "delivery.replicate.com")
 MAX_IMAGE_BYTES = 50 * 1024 * 1024
 MAX_IMAGE_REDIRECTS = 5
+REPLICATE_429_DELAYS = (3, 10)
+logger = get_logger(__name__)
 
 
 @dataclass(frozen=True)
@@ -171,8 +178,6 @@ class ReplicateImageProvider:
         market_mood: str,
         volatility_mood: str,
     ) -> GeneratedImage:
-        import replicate
-
         output_dir.mkdir(parents=True, exist_ok=True)
         request_input: dict[str, object] = {
             "prompt": provider_prompt(prompt_result),
@@ -185,13 +190,45 @@ class ReplicateImageProvider:
         if self.seed is not None:
             request_input["seed"] = self.seed
 
-        # A prediction POST may have been accepted even if its response was lost.
-        result = replicate.run(self.model, input=request_input)
+        prediction = _create_replicate_prediction(self.model, request_input)
+        # After a prediction is accepted, a polling or download error must never
+        # retry its creation. Use the completed prediction's exact output URL.
+        prediction.wait()
+        if prediction.status == "failed":
+            from replicate.exceptions import ModelError
+
+            raise ModelError(prediction)
+        if prediction.status != "succeeded":
+            raise RuntimeError(f"Replicate prediction {prediction.status}")
+        result = prediction.output
         content_type = _content_type_for_format(self.output_format)
         image_format = _format_for_content_type(content_type, self.output_format)
         path = output_dir / f"{slot}-{run_id}.{image_format}"
         _write_replicate_output(result, path)
         return GeneratedImage(provider=self.name, path=path, content_type=content_type, format=image_format)
+
+
+def _create_replicate_prediction(model: str, request_input: dict[str, object]) -> Prediction:
+    import replicate
+    from replicate.exceptions import ReplicateError
+
+    _, separator, version = model.partition(":")
+    if separator and not version:
+        raise ValueError("Replicate model version is empty")
+
+    for delay in (*REPLICATE_429_DELAYS, None):
+        try:
+            if version:
+                return replicate.predictions.create(version=version, input=request_input, wait=True)
+            return replicate.models.predictions.create(model=model, input=request_input, wait=True)
+        except ReplicateError as exc:
+            # Only an explicit rejected POST may be tried again. Transport
+            # errors and 5xx are ambiguous; their paid outcome is unknown.
+            if exc.status != 429 or delay is None:
+                raise
+            logger.warning("Replicate creation throttled", extra={"_retry_delay_seconds": delay})
+            time.sleep(delay)
+    raise AssertionError("unreachable")
 
 
 def get_image_provider(settings: Settings) -> ImageProvider:
