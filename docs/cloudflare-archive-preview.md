@@ -33,3 +33,28 @@ assets. For the full S3 archive, run `scripts/inventory_s3_archive.py` with
 the owning AWS profile and bucket. It lists versions but never downloads,
 restores or modifies them. Treat its complete-group count as an estimate
 pending per-object get, manifest reconstruction and restore verification.
+
+## Transfer and production gates
+
+1. Freeze the inventory, not the AWS writer, for the initial copy. Capture
+   current keys and version IDs, then validate exactly three image and three
+   metadata objects for each date/slot/run. Fetch by version ID and check
+   lengths and SHA-256 on the destination. Keep the full archive privately
+   bound until pagination, known-old snapshots and retention are verified.
+   Reconcile the delta again only after fencing the old paid writer.
+2. Capture active prompt pointers and their hash-verified templates along
+   with scheduler, approvals, and the source AWS rollback state. Copy
+   production secrets only through an approved secret-store path. Do not
+   ship them in preview assets, command output or images.
+3. Package a scale-to-zero Container and keep the NYSE and same-day data
+   checks. Use a separate synthetic fixture and a distinct storage
+   namespace for the weekend test. For a paid smoke, render at most one
+   three-weather set in that namespace. Retry explicit creation 429 only.
+   No retries that could recreate a prediction already accepted upstream.
+4. Production publication must stage all three variants and then commit
+   latest/recent as a single revision. Serve the existing paths for the
+   homepage and gallery. Preview completeness is not evidence of live
+   scheduled rendering. Test both site surfaces with a stable feed origin.
+5. Disable the AWS paid writer before arming the Cloudflare writer. Carry
+   forward the same-session claim fence so rollback cannot double-spend.
+   Keep the old site origin available until live publish/readback passes.
