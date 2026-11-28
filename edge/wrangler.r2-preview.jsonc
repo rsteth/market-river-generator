@@ -1,0 +1,11 @@
+{
+  "name": "market-river-archive-preview",
+  "main": "preview.mjs",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "preview_urls": false,
+  "r2_buckets": [{
+    "binding": "ARCHIVE",
+    "bucket_name": "market-river-archive-preview"
+  }]
+}

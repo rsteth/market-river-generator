@@ -25,3 +25,11 @@ inventory, verified checksummed copy, the container build and test, a
 production host with both current manifests, and an exclusive paid writer.
 Old S3 dates may be recoverable from versions depending on delete markers
 and lifecycle age; never present a partial weather set as complete.
+
+Once the account's R2 is active, seed the private preview bucket from the
+validated public snapshot before deploying `edge/wrangler.r2-preview.jsonc`.
+This binds only R2; its HTTP checks cannot accidentally pass via the static
+assets. For the full S3 archive, run `scripts/inventory_s3_archive.py` with
+the owning AWS profile and bucket. It lists versions but never downloads,
+restores or modifies them. Treat its complete-group count as an estimate
+pending per-object get, manifest reconstruction and restore verification.

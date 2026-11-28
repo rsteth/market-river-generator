@@ -31,15 +31,27 @@ export default {
     if (url.pathname !== "/" && !json && !imagePath.test(url.pathname)) {
       return new Response(null, { status: 404, headers });
     }
-    const stored = await env.SNAPSHOT.fetch(new Request(url.origin + url.pathname));
+    const stored = env.ARCHIVE
+      ? await readArchive(env.ARCHIVE, url.pathname, request.method)
+      : await env.SNAPSHOT.fetch(new Request(url.origin + url.pathname));
     if (!stored.ok || stored.redirected) return new Response(null, { status: 404, headers });
     headers.set("Cache-Control", imagePath.test(url.pathname) ? "public, max-age=86400" : "no-store");
     if (json) {
       headers.set("Content-Type", "application/json");
+      if (request.method === "HEAD") return new Response(null, { headers });
       const data = rewritePublicLinks(await stored.json(), url.origin);
-      return new Response(request.method === "HEAD" ? null : JSON.stringify(data), { headers });
+      return new Response(JSON.stringify(data), { headers });
     }
     headers.set("Content-Type", stored.headers.get("Content-Type") || "application/octet-stream");
     return new Response(request.method === "HEAD" ? null : stored.body, { headers });
   },
 };
+
+async function readArchive(bucket, pathname, method) {
+  const key = pathname === "/" ? "index.html" : pathname.slice(1);
+  const object = method === "HEAD" ? await bucket.head(key) : await bucket.get(key);
+  if (!object) return new Response(null, { status: 404 });
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  return new Response(method === "HEAD" ? null : object.body, { headers });
+}

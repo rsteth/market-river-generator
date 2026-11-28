@@ -38,3 +38,29 @@ test("private routes and writes never reach assets; public feeds support cross-o
   assert.equal(await head.text(), "");
   assert.deepEqual(lookups, ["/manifests/latest.json", "/manifests/latest.json"]);
 });
+
+test("R2 preview uses private binding and no static fallback", async () => {
+  const keys = [];
+  const env = { ARCHIVE: {
+    async get(key) {
+      keys.push(["get", key]);
+      if (key !== "manifests/latest.json") return null;
+      return {
+        writeHttpMetadata(headers) { headers.set("Content-Type", "application/json"); },
+        body: new Response(JSON.stringify({ items: [{ image_url: aws + image }] })).body,
+      };
+    },
+    async head(key) {
+      keys.push(["head", key]);
+      if (key !== "manifests/latest.json") return null;
+      return { writeHttpMetadata(headers) { headers.set("Content-Type", "application/json"); } };
+    },
+  } };
+  const url = origin + "/manifests/latest.json";
+  const result = await worker.fetch(new Request(url), env);
+  assert.equal((await result.json()).items[0].image_url, origin + image);
+  assert.equal((await worker.fetch(new Request(url, { method: "HEAD" }), env)).status, 200);
+  assert.equal((await worker.fetch(new Request(origin + "/manifests/recent.json"), env)).status, 404);
+  assert.equal((await worker.fetch(new Request(origin + "/generation-claims/secret"), env)).status, 404);
+  assert.deepEqual(keys, [["get", "manifests/latest.json"], ["head", "manifests/latest.json"], ["get", "manifests/recent.json"]]);
+});
