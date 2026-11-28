@@ -58,3 +58,19 @@ pending per-object get, manifest reconstruction and restore verification.
 5. Disable the AWS paid writer before arming the Cloudflare writer. Carry
    forward the same-session claim fence so rollback cannot double-spend.
    Keep the old site origin available until live publish/readback passes.
+
+### Portfolio readback at cutover
+
+- Change the feed constants and bump query versions together on the homepage
+  (`market-river-cover.js`) and the gallery (`script.js`). Retain same-origin
+  image validation in the cover instead of weakening it for old S3 links.
+- Check HTTP status, JSON content type, parsed items and the rewritten image and
+  metadata URLs in **both** manifests. Confirm that the public reader exposes
+  only the two feed views, not its backing revision object.
+- In fresh and previously primed browser contexts, confirm that the actual
+  homepage cover decodes from the new origin, gallery images load from it, and
+  an opened metadata link returns JSON there. A static cover or functioning
+  legacy gallery image can look healthy while failing cutover.
+- On staging, explicitly test recent-manifest 404 fallback. Treat a 200 HTML
+  response as a failure even though the fetch succeeded; that fallback is not a
+  substitute for verifying both JSON feeds.

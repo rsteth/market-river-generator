@@ -67,18 +67,24 @@ test("R2 preview uses private binding and no static fallback", async () => {
 
 test("atomic-mode legacy feed URLs expose only a selected view of the shared revision", async () => {
   const keys = [];
+  const metadata = "/metadata/2026/11/27/open-example-sunny.json";
+  const item = { image_url: aws + image, metadata_url: aws + metadata };
   const env = { ATOMIC_FEED: "1", ARCHIVE: {
     async get(key) {
       keys.push(key);
       return {
         writeHttpMetadata(headers) { headers.set("Content-Type", "application/json"); },
-        body: JSON.stringify({ latest: { items: [{ label: "last" }] }, recent: { items: [{ label: "older" }] } }),
+        body: JSON.stringify({ latest: { items: [{ ...item, label: "last" }] }, recent: { items: [{ ...item, label: "older" }] } }),
       };
     },
   } };
   for (const [view,label] of [["latest","last"],["recent","older"]]) {
     const resp = await worker.fetch(new Request(origin + "/manifests/" + view + ".json"), env);
-    assert.equal((await resp.json()).items[0].label, label);
+    assert.equal(resp.status, 200);
+    assert.match(resp.headers.get("Content-Type"), /^application\/json/);
+    assert.deepEqual((await resp.json()).items, [
+      { label, image_url: origin + image, metadata_url: origin + metadata },
+    ]);
   }
   assert.equal((await worker.fetch(new Request(origin + "/manifests/current.json"), env)).status, 404);
   assert.deepEqual(keys, ["manifests/current.json", "manifests/current.json"]);
