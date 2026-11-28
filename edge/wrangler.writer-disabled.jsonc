@@ -1,0 +1,25 @@
+{
+  "name": "market-river-writer",
+  "main": "production-writer.mjs",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": false,
+  "preview_urls": false,
+  "triggers": { "crons": [] },
+  "vars": {
+    "WRITER_MODE": "disabled",
+    "S3_BUCKET": "market-river-archive"
+  },
+  "containers": [{
+    "class_name": "MarketRiverWriter",
+    "scheduling_policy": "durable_object",
+    "images": {
+      "base": {
+        "image": "registry.cloudflare.com/60612f83cd866effa469e3c2ca77acf0/market-river-render-smoke-renderprobe-base@sha256:7e3f274b69f3f6e1736c29b7b993963e9c7cef3b8ea85f0b60bea6489866f6b9"
+      }
+    }
+  }],
+  "durable_objects": {
+    "bindings": [{ "name": "WRITER", "class_name": "MarketRiverWriter" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["MarketRiverWriter"] }]
+}
