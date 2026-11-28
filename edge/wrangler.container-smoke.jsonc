@@ -1,0 +1,15 @@
+{
+  "name": "market-river-render-smoke",
+  "main": "container-smoke.mjs",
+  "compatibility_date": "2026-11-28",
+  "workers_dev": true,
+  "preview_urls": false,
+  "containers": [{
+    "class_name": "RenderProbe",
+    "scheduling_policy": "durable_object",
+    "images": { "base": { "dockerfile": "../Dockerfile", "build_context": ".." } }
+  }],
+  "durable_objects": { "bindings": [{ "name": "RENDER", "class_name": "RenderProbe" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["RenderProbe"] }],
+  "r2_buckets": [{ "binding": "TEST_OUTPUT", "bucket_name": "market-river-archive-preview" }]
+}
