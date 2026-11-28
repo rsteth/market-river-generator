@@ -74,3 +74,22 @@ pending per-object get, manifest reconstruction and restore verification.
 - On staging, explicitly test recent-manifest 404 fallback. Treat a 200 HTML
   response as a failure even though the fetch succeeded; that fallback is not a
   substitute for verifying both JSON feeds.
+
+### AWS rollback readback
+
+- A paused AWS writer does not preserve its public image links indefinitely.
+  S3 lifecycle rules expire current `images/` and `metadata/` objects after
+  30 days by default, but do not expire current `manifests/` objects. Base
+  the remaining rollback window on the dates of the linked objects, not on
+  the day the AWS schedule was paused. A frozen feed can still return 200
+  after those links have stopped working.
+- Before repointing the site to S3, validate both AWS JSON manifests and
+  run the same browser checks against the AWS origin: decode the actual
+  homepage cover, load the gallery, and open the metadata for the verified
+  image. Sample the oldest items still advertised in the recent feed, too.
+  Disable cache or use a fresh context so cached assets cannot mask errors.
+- Do not rely on adding a `versionId` to a public URL: the public bucket
+  policy grants `s3:GetObject`, not `s3:GetObjectVersion`. If linked objects
+  are missing, leave the current site origin in place until a verified
+  readback succeeds. Use the checksummed private R2 archive for recovery if
+  needed, and keep the same-session paid-writer fence in place.
