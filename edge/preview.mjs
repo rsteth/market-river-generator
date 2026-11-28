@@ -32,7 +32,7 @@ export default {
       return new Response(null, { status: 404, headers });
     }
     const stored = env.ARCHIVE
-      ? await readArchive(env.ARCHIVE, url.pathname, request.method)
+      ? await readArchive(env.ARCHIVE, url.pathname, request.method, env.ATOMIC_FEED === "1")
       : await env.SNAPSHOT.fetch(new Request(url.origin + url.pathname));
     if (!stored.ok || stored.redirected) return new Response(null, { status: 404, headers });
     headers.set("Cache-Control", imagePath.test(url.pathname) ? "public, max-age=86400" : "no-store");
@@ -47,11 +47,18 @@ export default {
   },
 };
 
-async function readArchive(bucket, pathname, method) {
-  const key = pathname === "/" ? "index.html" : pathname.slice(1);
+async function readArchive(bucket, pathname, method, atomicFeed) {
+  const feed = atomicFeed ? manifestPath.exec(pathname)?.[1] : undefined;
+  const key = feed ? "manifests/current.json" : pathname === "/" ? "index.html" : pathname.slice(1);
   const object = method === "HEAD" ? await bucket.head(key) : await bucket.get(key);
   if (!object) return new Response(null, { status: 404 });
   const headers = new Headers();
   object.writeHttpMetadata(headers);
+  if (feed && method !== "HEAD") {
+    const pair = await new Response(object.body).json();
+    const manifest = pair?.[feed];
+    if (!manifest || !Array.isArray(manifest.items)) return new Response(null, { status: 404 });
+    return Response.json(manifest, { headers });
+  }
   return new Response(method === "HEAD" ? null : object.body, { headers });
 }

@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import boto3
+from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from app.config import Settings
@@ -17,6 +18,7 @@ from app.retry import retry_call
 
 LATEST_KEY = "manifests/latest.json"
 RECENT_KEY = "manifests/recent.json"
+FEED_PAIR_KEY = "manifests/current.json"
 
 
 @dataclass(frozen=True)
@@ -45,10 +47,23 @@ class StagedPublishResult:
     manifest_item: ManifestItem
 
 
+def object_storage_client(settings: Settings):
+    if settings.r2_s3_endpoint:
+        return boto3.client(
+            "s3", region_name="auto", endpoint_url=settings.r2_s3_endpoint,
+            config=Config(
+                s3={"addressing_style": "path"},
+                request_checksum_calculation="when_required",
+                response_checksum_validation="when_required",
+            ),
+        )
+    return boto3.client("s3", region_name=settings.aws_region)
+
+
 class Publisher:
     def __init__(self, settings: Settings):
         self.settings = settings
-        self._s3 = boto3.client("s3", region_name=settings.aws_region) if settings.s3_bucket else None
+        self._s3 = object_storage_client(settings) if settings.s3_bucket else None
 
     def publish_success(
         self,
@@ -64,8 +79,7 @@ class Publisher:
             image_content_type=image_content_type,
             image_format=image_format,
         )
-        latest = self.publish_latest_manifest([staged.manifest_item], updated_at=metadata.created_at)
-        self.publish_recent_manifest([staged.manifest_item], updated_at=metadata.created_at)
+        latest, _ = self.publish_feeds([staged.manifest_item], updated_at=metadata.created_at)
         return PublishResult(image=staged.image, metadata=staged.metadata, latest=latest)
 
     def stage_success(
@@ -92,6 +106,28 @@ class Publisher:
 
         manifest_item = ManifestItem.from_run_metadata(metadata, image_url=image_obj.url if image_obj else None, metadata_url=metadata_obj.url)
         return StagedPublishResult(image=image_obj, metadata=metadata_obj, manifest_item=manifest_item)
+
+    def publish_feeds(
+        self, items: list[ManifestItem], *, updated_at: str,
+    ) -> tuple[PublishedObject, PublishedObject]:
+        if not self.settings.r2_s3_endpoint:
+            return (
+                self.publish_latest_manifest(items, updated_at=updated_at),
+                self.publish_recent_manifest(items, updated_at=updated_at),
+            )
+
+        existing = self.read_json_with_version(FEED_PAIR_KEY)
+        if existing.payload is None:
+            raise RuntimeError("R2 feed pair must be bootstrapped from the verified source feeds")
+        previous = existing.payload
+        if not all(isinstance(previous.get(name), dict) for name in ("latest", "recent")) or not existing.etag:
+            raise RuntimeError("R2 feed pair is invalid or missing its write condition")
+        pair = {
+            "latest": update_latest_manifest_items(previous["latest"], items, updated_at=updated_at),
+            "recent": update_recent_manifest_items(previous["recent"], items, updated_at=updated_at),
+        }
+        self.upload_json(pair, FEED_PAIR_KEY, if_match=existing.etag)
+        return PublishedObject(LATEST_KEY, self.url_for_key(LATEST_KEY)), PublishedObject(RECENT_KEY, self.url_for_key(RECENT_KEY))
 
     def publish_latest_manifest(self, items: list[ManifestItem], *, updated_at: str) -> PublishedObject:
         existing = self.read_json_with_version(LATEST_KEY)

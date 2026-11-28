@@ -185,6 +185,12 @@ class FakePublisher:
             manifest_item=metadata_to_manifest_item(metadata),
         )
 
+    def publish_feeds(self, items: list[ManifestItem], *, updated_at: str) -> tuple[PublishedObject, PublishedObject]:
+        return (
+            self.publish_latest_manifest(items, updated_at=updated_at),
+            self.publish_recent_manifest(items, updated_at=updated_at),
+        )
+
     def publish_latest_manifest(self, items: list[ManifestItem], *, updated_at: str) -> PublishedObject:
         self.events.append("manifest")
         return PublishedObject(key="manifests/latest.json", url="https://example.test/manifests/latest.json")

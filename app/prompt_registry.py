@@ -3,10 +3,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
-import boto3
-
 from app.config import Settings
 from app.prompts import PromptTemplate, bundled_prompt_template, sha256_text
+from app.publish import object_storage_client
 
 
 class PromptRegistryError(RuntimeError):
@@ -26,7 +25,7 @@ def load_active_prompt_template(settings: Settings) -> PromptTemplate:
 
 
 def _load_s3_prompt_template(settings: Settings) -> PromptTemplate:
-    client = boto3.client("s3", region_name=settings.aws_region)
+    client = object_storage_client(settings)
     active = _read_json(client, settings.s3_bucket, settings.prompt_active_key)
 
     prompt_id = _required_str(active, "prompt_id")

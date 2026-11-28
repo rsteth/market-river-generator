@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -43,6 +44,7 @@ class Settings:
     market_data_max_age_hours: int
     output_dir: Path
     log_level: str
+    r2_s3_endpoint: str | None = None
 
     def __post_init__(self) -> None:
         _require_non_empty("APP_NAME", self.app_name)
@@ -50,6 +52,11 @@ class Settings:
         _require_one_of("IMAGE_PROVIDER", self.image_provider, VALID_IMAGE_PROVIDERS)
         _require_non_empty("PROMPT_ACTIVE_KEY", self.prompt_active_key)
         _require_non_empty("LOG_LEVEL", self.log_level)
+        if self.r2_s3_endpoint:
+            if not re.fullmatch(r"https://[a-f0-9]{32}\.r2\.cloudflarestorage\.com", self.r2_s3_endpoint):
+                raise ValueError("R2_S3_ENDPOINT must be an account-specific Cloudflare R2 HTTPS origin")
+            if not self.s3_bucket or not self.public_base_url:
+                raise ValueError("R2 requires both S3_BUCKET and PUBLIC_BASE_URL")
 
         _require_one_of("FAL_OUTPUT_FORMAT", self.fal_output_format, VALID_FAL_OUTPUT_FORMATS)
         _require_one_of("FAL_ACCELERATION", self.fal_acceleration, VALID_FAL_ACCELERATIONS)
@@ -93,6 +100,7 @@ class Settings:
             market_data_max_age_hours=_int_from_env("MARKET_DATA_MAX_AGE_HOURS", default=120),
             output_dir=Path(os.getenv("OUTPUT_DIR", "runs")),
             log_level=os.getenv("LOG_LEVEL", "INFO"),
+            r2_s3_endpoint=_trim_base_url(os.getenv("R2_S3_ENDPOINT")),
         )
 
 

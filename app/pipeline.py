@@ -59,10 +59,9 @@ class PublisherProtocol(Protocol):
     ) -> StagedPublishResult:
         ...
 
-    def publish_latest_manifest(self, items: list[ManifestItem], *, updated_at: str) -> PublishedObject:
-        ...
-
-    def publish_recent_manifest(self, items: list[ManifestItem], *, updated_at: str) -> PublishedObject:
+    def publish_feeds(
+        self, items: list[ManifestItem], *, updated_at: str,
+    ) -> tuple[PublishedObject, PublishedObject]:
         ...
 
     def publish_failure(self, metadata: FailureMetadata) -> object:
@@ -279,11 +278,7 @@ def run_pipeline(request: RunRequest, dependencies: PipelineDependencies) -> Run
                 },
             )
         manifest_publish_started = perf_counter()
-        latest = dependencies.publisher.publish_latest_manifest(
-            [staged.manifest_item for _, _, staged in staged_variants],
-            updated_at=created_at,
-        )
-        recent = dependencies.publisher.publish_recent_manifest(
+        latest, recent = dependencies.publisher.publish_feeds(
             [staged.manifest_item for _, _, staged in staged_variants],
             updated_at=created_at,
         )

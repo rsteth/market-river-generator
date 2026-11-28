@@ -64,3 +64,22 @@ test("R2 preview uses private binding and no static fallback", async () => {
   assert.equal((await worker.fetch(new Request(origin + "/generation-claims/secret"), env)).status, 404);
   assert.deepEqual(keys, [["get", "manifests/latest.json"], ["head", "manifests/latest.json"], ["get", "manifests/recent.json"]]);
 });
+
+test("atomic-mode legacy feed URLs expose only a selected view of the shared revision", async () => {
+  const keys = [];
+  const env = { ATOMIC_FEED: "1", ARCHIVE: {
+    async get(key) {
+      keys.push(key);
+      return {
+        writeHttpMetadata(headers) { headers.set("Content-Type", "application/json"); },
+        body: JSON.stringify({ latest: { items: [{ label: "last" }] }, recent: { items: [{ label: "older" }] } }),
+      };
+    },
+  } };
+  for (const [view,label] of [["latest","last"],["recent","older"]]) {
+    const resp = await worker.fetch(new Request(origin + "/manifests/" + view + ".json"), env);
+    assert.equal((await resp.json()).items[0].label, label);
+  }
+  assert.equal((await worker.fetch(new Request(origin + "/manifests/current.json"), env)).status, 404);
+  assert.deepEqual(keys, ["manifests/current.json", "manifests/current.json"]);
+});
