@@ -11,3 +11,5 @@ runs/
 .env.*
 !.env.example
 *.key
+.wrangler/
+edge/snapshot/
