@@ -28,14 +28,19 @@ def invoke(args, env):
     return json.loads(call.stdout)
 
 
+class NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        return None
+
+
 def request(token, method, body=None):
     req = urllib.request.Request(
-        URL, method=method,
+        URL + ("?per_page=100" if method == "GET" else ""), method=method,
         headers={"Authorization": "Bearer " + token, "Content-Type": "application/json"},
         data=None if body is None else json.dumps(body).encode(),
     )
     try:
-        with urllib.request.urlopen(req, timeout=20) as res:
+        with urllib.request.build_opener(NoRedirect).open(req, timeout=20) as res:
             payload = json.load(res)
     except urllib.error.HTTPError as e:
         codes = []
