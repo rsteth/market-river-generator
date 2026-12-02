@@ -21,3 +21,26 @@ The dashboard-issued credential was initially scoped to the archive bucket. Chan
 - Reconciled 54 complete/publicly referenced image and metadata objects and nine recent paid-run claims into the private archive. Each was read back byte-for-byte. AWS and R2 already had identical active prompt pointers and the hash-verified template. Promoted the private atomic feed pair to 2026-12-02T21:20:31.033385Z after verifying all referenced objects; exact pair readback passed.
 - A separate read-only archive Worker was created and deployed by Terraform with state at production-reader/terraform.tfstate. At https://market-river-archive.robin-stethem.workers.dev both feed views matched the AWS December 2 revision and all 54 referenced assets passed checks (image bytes exact, metadata matched after intentional URL rewrites). Private prompt, pair and claim paths returned 404; writes returned 405.
 - Site change is a separate local commit 77fc889, tested but not pushed. AWS remains the writer and stethem.com remains on its existing origin. The production Cloudflare writer Terraform root is validated/mocked only, not applied; use a distinct backend key and the dedicated archive-only credential, never the state-bucket credential. For a final fence, re-check active AWS tasks and reconcile any later feed/claims again before arming Cloudflare.
+
+## Native writer ownership cutover
+
+- Shared Wrangler/Terraform bootstrap worked for the Market River reader, writer,
+  native scratch, Gather Motion synthetic storage, and Reads synthetic storage
+  with separate locked state keys. No new credential was created or pasted.
+- Existing Replicate SSM value was transferred directly to the account's
+  Workers-scoped Secrets Store. Active metadata verified; no value in Git,
+  shell output, or new Terraform state. Production references the secret and
+  scopes storage with the native R2 binding. The original SSM value was retained.
+- Native runtime 7ad7320 image digest and prepared Worker version are pinned in
+  the production release inputs. Direct digest synthetic run failed during
+  startup; the Wrangler-prepared named-image run passed both phases, including
+  a fresh container, paired-feed conditions, and duplicate-claim protection.
+  Scratch cron disarmed and verified empty. No manual paid render was started.
+- Paused only the four existing AWS schedules with a verified exact-state
+  Terraform plan against the accepted AWS source. Read back four DISABLED
+  schedules and zero active ECS tasks, then confirmed both final manifest views
+  and all three December 2 paid claims matched Cloudflare private R2.
+- Applied only the Cloudflare cron update and read back all three groups with
+  the prepared native version at 100% and the public writer surface off.
+  First real scheduled render after cutover was not yet observed. Gather
+  Motion and Reads production sites/databases remain on AWS.
