@@ -25,6 +25,12 @@ variable "account_id" { type = string }
 resource "cloudflare_worker" "reader" {
   account_id = var.account_id
   name       = "market-river-archive"
+
+  lifecycle {
+    # The separate subdomain resource owns this setting. Do not let the
+    # provider default on cloudflare_worker reset the public feed hostname.
+    ignore_changes = [subdomain]
+  }
 }
 
 resource "cloudflare_worker_version" "reader" {
