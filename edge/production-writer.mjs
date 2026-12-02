@@ -191,10 +191,10 @@ function validRehearsal(env, timestamp, now = Date.now()) {
 
 export default {
   async fetch() { return new Response(null, { status: 404 }); },
-  async scheduled(event, env) {
+  async scheduled(event, env, ctx) {
     if (env.WRITER_MODE === "rehearsal") {
       if (!validRehearsal(env, event.scheduledTime)) return;
-      const result = await env.WRITER.getByName("native-rehearsal").runStorageRehearsal(event.scheduledTime);
+      const result = await ctx.exports.MarketRiverWriter.getByName("native-rehearsal").runStorageRehearsal(event.scheduledTime);
       if (result.status === "failed") throw new Error("Native R2 storage rehearsal failed");
       return;
     }

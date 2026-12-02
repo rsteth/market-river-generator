@@ -73,7 +73,6 @@ resource "cloudflare_worker_version" "probe" {
     content_base64 = filebase64("${path.module}/../../../edge/${name}")
   }]
   bindings = [
-    { name = "WRITER", type = "durable_object_namespace", class_name = "MarketRiverWriter" },
     { name = "WRITER_MODE", type = "plain_text", text = "rehearsal" },
     { name = "S3_BUCKET", type = "plain_text", text = cloudflare_r2_bucket.scratch.name },
     { name = "ARCHIVE", type = "r2_bucket", bucket_name = cloudflare_r2_bucket.scratch.name },
