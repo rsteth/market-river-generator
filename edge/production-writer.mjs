@@ -122,7 +122,12 @@ export class MarketRiverWriter extends DurableObject {
       result.failureStage = err instanceof StorageRehearsalFailure ? err.message : "fixture-or-readback";
     }
     const status = result.first && result.restart ? "passed" : "failed";
-    console.log(JSON.stringify({ event: "native_r2_rehearsal", status, ...result }));
+    const receipt = { event: "native_r2_rehearsal", status, ...result };
+    console.log(JSON.stringify(receipt));
+    await this.env.ARCHIVE.put(`_rehearsal/${runId}/receipt.json`, JSON.stringify(receipt), {
+      onlyIf: { etagDoesNotMatch: "*" },
+      httpMetadata: { contentType: "application/json" },
+    });
     return { status, ...result };
   }
 
