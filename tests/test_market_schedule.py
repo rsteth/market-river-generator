@@ -203,6 +203,15 @@ class ScheduledPipelineTests(TestCase):
         earlier_run = deterministic_run_id(request, "2026-11-27T21:20:00Z")
         self.assertEqual(earlier_run, result.run_id)
 
+    def test_denied_or_ambiguous_storage_claim_never_dispatches_provider(self) -> None:
+        self.data.fetch_snapshot.return_value = self.snapshot("2026-11-27")
+        self.image.generate_image = Mock()
+        for fault in (PermissionError("claim denied"), TimeoutError("claim may have committed")):
+            with self.subTest(fault=fault), self.assertLogs("app.pipeline", level="ERROR"):
+                self.publisher.claim_paid_slot.side_effect = fault
+                self.assertFalse(self.execute("close", "2026-11-27T18:20:00Z").succeeded)
+        self.image.generate_image.assert_not_called()
+
     def test_uncertain_paid_outcome_cannot_spend_twice_even_with_changed_weather(self) -> None:
         self.data.fetch_snapshot.return_value = self.snapshot("2026-11-27")
         self.image.generate_image = Mock(side_effect=TimeoutError("provider outcome unknown"))

@@ -45,6 +45,11 @@ class Settings:
     output_dir: Path
     log_level: str
     r2_s3_endpoint: str | None = None
+    r2_binding: bool = False
+
+    @property
+    def atomic_feed_storage(self) -> bool:
+        return self.r2_binding or self.r2_s3_endpoint is not None
 
     def __post_init__(self) -> None:
         _require_non_empty("APP_NAME", self.app_name)
@@ -52,6 +57,10 @@ class Settings:
         _require_one_of("IMAGE_PROVIDER", self.image_provider, VALID_IMAGE_PROVIDERS)
         _require_non_empty("PROMPT_ACTIVE_KEY", self.prompt_active_key)
         _require_non_empty("LOG_LEVEL", self.log_level)
+        if self.r2_binding and self.r2_s3_endpoint:
+            raise ValueError("R2 binding and S3-compatible endpoint are mutually exclusive")
+        if self.r2_binding and (not self.s3_bucket or not self.public_base_url):
+            raise ValueError("R2 binding requires both S3_BUCKET and PUBLIC_BASE_URL")
         if self.r2_s3_endpoint:
             if not re.fullmatch(r"https://[a-f0-9]{32}\.r2\.cloudflarestorage\.com", self.r2_s3_endpoint):
                 raise ValueError("R2_S3_ENDPOINT must be an account-specific Cloudflare R2 HTTPS origin")
@@ -101,6 +110,7 @@ class Settings:
             output_dir=Path(os.getenv("OUTPUT_DIR", "runs")),
             log_level=os.getenv("LOG_LEVEL", "INFO"),
             r2_s3_endpoint=_trim_base_url(os.getenv("R2_S3_ENDPOINT")),
+            r2_binding=_bool_from_env("R2_BINDING", default=False),
         )
 
 

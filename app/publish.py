@@ -14,6 +14,7 @@ from app.config import Settings
 from app.contracts import FailureMetadata, ManifestItem, PipelineRunArtifact, RunMetadata
 from app.manifest import update_latest_manifest_items, update_recent_manifest_items
 from app.retry import retry_call
+from app.r2_binding import NativeR2Client
 
 
 LATEST_KEY = "manifests/latest.json"
@@ -48,6 +49,8 @@ class StagedPublishResult:
 
 
 def object_storage_client(settings: Settings):
+    if settings.r2_binding:
+        return NativeR2Client.from_environment(settings.s3_bucket)
     if settings.r2_s3_endpoint:
         return boto3.client(
             "s3", region_name="auto", endpoint_url=settings.r2_s3_endpoint,
@@ -110,7 +113,7 @@ class Publisher:
     def publish_feeds(
         self, items: list[ManifestItem], *, updated_at: str,
     ) -> tuple[PublishedObject, PublishedObject]:
-        if not self.settings.r2_s3_endpoint:
+        if not self.settings.atomic_feed_storage:
             return (
                 self.publish_latest_manifest(items, updated_at=updated_at),
                 self.publish_recent_manifest(items, updated_at=updated_at),
@@ -184,7 +187,7 @@ class Publisher:
                 raise
         else:
             # A local worker has no durable cross-host lock and must not dispatch paid scheduled work.
-            raise RuntimeError("paid generation requires S3 for a durable slot claim")
+            raise RuntimeError("paid generation requires durable object storage for a slot claim")
         return True
 
     def upload_file(self, source: Path, key: str, content_type: str) -> PublishedObject:
@@ -224,10 +227,12 @@ class Publisher:
                 put_args["IfMatch"] = if_match
             if if_none_match is not None:
                 put_args["IfNoneMatch"] = if_none_match
-            retry_call(
-                "s3 put json",
-                lambda: self._s3.put_object(**put_args),
-            )
+            if self.settings.r2_binding and (if_match is not None or if_none_match is not None):
+                # A timed-out CAS may already have committed. Retrying would turn
+                # its unknown result into a misleading precondition failure.
+                self._s3.put_object(**put_args)
+            else:
+                retry_call("object storage put json", lambda: self._s3.put_object(**put_args))
         else:
             destination = self.settings.output_dir / "published" / key
             destination.parent.mkdir(parents=True, exist_ok=True)
