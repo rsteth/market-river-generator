@@ -64,7 +64,7 @@ resource "cloudflare_worker_version" "probe" {
   annotations        = { workers_message = "Synthetic scratch only; no credentials or provider calls" }
   containers         = [{ class_name = "MarketRiverWriter" }]
   exports = {
-    MarketRiverWriter = { type = "durable-object", storage = "sqlite", container = "MarketRiverWriter" }
+    MarketRiverWriter = { type = "durable-object", storage = "sqlite" }
     ArchiveGateway    = { type = "worker" }
   }
   modules = [for name in ["production-writer.mjs", "market-clock.mjs", "r2-writer-gateway.mjs"] : {
