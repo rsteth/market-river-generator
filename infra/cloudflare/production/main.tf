@@ -39,6 +39,11 @@ variable "public_base_url" {
     error_message = "Use the HTTPS feed origin without a path or trailing slash."
   }
 }
+variable "prepared_worker_version_id" {
+  description = "The Wrangler-built native Worker version with prepared named image metadata."
+  type        = string
+  default     = null
+}
 variable "enable_cloudflare_schedule" {
   type    = bool
   default = false
@@ -97,7 +102,7 @@ resource "cloudflare_workers_deployment" "writer" {
   account_id  = var.account_id
   script_name = local.writer
   strategy    = "percentage"
-  versions    = [{ version_id = cloudflare_worker_version.writer.id, percentage = 100 }]
+  versions    = [{ version_id = coalesce(var.prepared_worker_version_id, cloudflare_worker_version.writer.id), percentage = 100 }]
   depends_on  = [cloudflare_workers_script_subdomain.writer]
 }
 
@@ -108,8 +113,8 @@ resource "cloudflare_workers_cron_trigger" "writer" {
   depends_on  = [cloudflare_workers_deployment.writer]
   lifecycle {
     precondition {
-      condition     = !var.enable_cloudflare_schedule || var.aws_writer_fence_verified
-      error_message = "Verify the AWS writer fence and reconcile the paid-run claims before enabling Cloudflare scheduled renders."
+      condition     = !var.enable_cloudflare_schedule || (var.aws_writer_fence_verified && var.prepared_worker_version_id != null)
+      error_message = "Verify the AWS fence, reconcile paid-run claims, and supply the prepared named-image Worker version before enabling cron."
     }
   }
 }

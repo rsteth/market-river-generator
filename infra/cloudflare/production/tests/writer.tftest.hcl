@@ -36,6 +36,7 @@ run "allow_arming_after_fence" {
   variables {
     enable_cloudflare_schedule = true
     aws_writer_fence_verified  = true
+    prepared_worker_version_id = "00000000-0000-0000-0000-000000000000"
   }
   assert {
     condition     = length(cloudflare_workers_cron_trigger.writer.schedules) == 3
