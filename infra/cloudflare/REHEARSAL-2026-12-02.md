@@ -1,0 +1,8 @@
+# R2 state bootstrap rehearsal, December 2, 2026
+
+- Terraform created market-river-tf-state. Cloudflare API readback confirmed the bucket exists, the managed public URL is off, and there are no custom domains. Bootstrap state records only bucket metadata and is ignored by Git.
+- Cloudflare accepted a temporary backend credential scoped to that bucket. The first Terraform test client's init failed at S3 ListObjectsV2 while listing workspace prefix env:/. The safe captured diagnostic did not include the underlying S3 response code; do not infer token propagation, permissions, or an unsupported API operation from that line alone.
+- No lock acquisition, real writer state apply, new writer version, or new writer credential was reached. The existing version 94c5d3fd-dbe9-4303-872f-702149e27562 remained at 100% and the writer still had zero schedules. No AWS, feed or Replicate mutations were attempted.
+- Temporary backend credential and bootstrap credential were revoked and verified; the dedicated local Keychain entry was removed.
+
+For the next authorized attempt: verify the intended existing bucket and local Terraform bootstrap state rather than recreating it. Before terraform init, run a standalone signed ListObjectsV2 for the bucket root and then the configured workspace prefix; preserve the exact non-secret status and error code. Do not log headers, credential values or state. Only after both pass, run the two-client lock contention/readback check on a disposable state key. Stop before any secret-bearing apply if a gate fails. Never broaden the policy or disable locking to get a green test.
