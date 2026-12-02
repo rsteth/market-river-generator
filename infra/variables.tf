@@ -10,6 +10,12 @@ variable "app_name" {
   default     = "market-river-generator"
 }
 
+variable "enable_aws_market_writer" {
+  description = "Enable scheduled AWS rendering and its publication watchdog. Set false to fence AWS during a Cloudflare cutover; retained AWS resources remain available for rollback."
+  type        = bool
+  default     = true
+}
+
 variable "bucket_name" {
   description = "S3 bucket for images, metadata, failures, and manifests. Leave empty to use an account-scoped default."
   type        = string

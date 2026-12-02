@@ -93,3 +93,15 @@ pending per-object get, manifest reconstruction and restore verification.
   are missing, leave the current site origin in place until a verified
   readback succeeds. Use the checksummed private R2 archive for recovery if
   needed, and keep the same-session paid-writer fence in place.
+
+### AWS fence in Terraform
+
+Use the AWS root's `enable_aws_market_writer=false` for the migration fence.
+It disables the three paid schedule resources and the AWS-only watchdog
+schedule (if present) without removing them. Review the actual plan against
+the live AWS state; isolate any unrelated updates before applying the fence.
+Disabling schedules does not stop an ECS task that is already running. Verify
+the schedules are disabled, wait for any publisher tasks to finish, and
+reconcile the final manifest, active prompt and same-session claims before
+enabling the Cloudflare writer. Reverting the flag is only one part of
+rollback: first disarm Cloudflare, reconcile claims, and verify AWS feeds.

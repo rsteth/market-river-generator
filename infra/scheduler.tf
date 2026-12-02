@@ -1,6 +1,8 @@
 resource "aws_scheduler_schedule" "market_slots" {
   for_each = local.schedules
 
+  state = var.enable_aws_market_writer ? "ENABLED" : "DISABLED"
+
   name                         = "${var.app_name}-${each.key}"
   description                  = "Run ${var.app_name} for the ${each.key} market slot."
   schedule_expression          = each.value.cron

@@ -101,6 +101,8 @@ resource "aws_iam_role_policy" "publication_watchdog_scheduler" {
 resource "aws_scheduler_schedule" "publication_watchdog" {
   count = var.enable_cloudwatch_alarms ? 1 : 0
 
+  state = var.enable_aws_market_writer ? "ENABLED" : "DISABLED"
+
   name                         = "${var.app_name}-publication-watchdog"
   description                  = "Read-only daily publication audit, including weekends."
   schedule_expression          = "cron(20 15 * * ? *)"
