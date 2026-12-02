@@ -13,7 +13,7 @@ from app.config import Settings
 from app.prompt_registry import load_active_prompt_template
 from app.publish import FEED_PAIR_KEY, Publisher
 
-FIXTURE_IMAGE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL5sAAAAASUVORK5CYII="
+FIXTURE_IMAGE = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg=="
 IMAGE_KEY = "images/2026/12/02/close-rehearsal-sunny.png"
 META_KEY = "metadata/2026/12/02/close-rehearsal-sunny.json"
 ITEM = {"image": IMAGE_KEY, "metadata": META_KEY}

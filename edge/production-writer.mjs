@@ -6,7 +6,7 @@ const productionBucket = "market-river-archive";
 const scratchBucket = "market-river-archive-native-rehearsal";
 const fixturePrompt = "{weather} {time_of_day} {market_condition}";
 const fixturePromptKey = "prompts/river_city/versions/rehearsal.txt";
-const fixtureImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aL5sAAAAASUVORK5CYII=";
+const fixtureImage = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg==";
 const imageKey = "images/2026/12/02/close-rehearsal-sunny.png";
 const metadataKey = "metadata/2026/12/02/close-rehearsal-sunny.json";
 
