@@ -11,6 +11,7 @@ import json
 import os
 import re
 import subprocess
+import time
 import urllib.error
 import urllib.request
 
@@ -92,8 +93,12 @@ def main():
     if data.get("Type") != "SecureString" or data.get("ARN") != keys[0] or not isinstance(value, str) or not re.fullmatch(r"r8_[a-zA-Z0-9]+", value):
         raise RuntimeError("Source value is not the expected Replicate SecureString; no write")
     request(token,"POST",[{"name":NAME,"value":value,"scopes":["workers"],"comment":"Market River runtime only; seeded from the existing AWS ECS parameter."}])
-    confirmed = [o for o in request(token, "GET") if o.get("name") == NAME and o.get("status") == "active" and set(o.get("scopes") or []) == {"workers"}]
-    if len(confirmed) != 1:
+    for _ in range(6):
+        confirmed = [o for o in request(token, "GET") if o.get("name") == NAME and o.get("status") == "active" and set(o.get("scopes") or []) == {"workers"}]
+        if len(confirmed) == 1:
+            break
+        time.sleep(2)
+    else:
         raise RuntimeError("Secret creation was requested, but active metadata was not verified; inspect before retrying")
     print(f"{NAME}: active Workers-scoped metadata verified; value not printed")
 
