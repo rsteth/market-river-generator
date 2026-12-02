@@ -29,15 +29,16 @@ export class MarketRiverWriter extends DurableObject {
       const nonce = await registerStorageIntercept(container, opts => this.ctx.exports.ArchiveGateway(opts), prefix);
       stage = "image";
       const configuredImage = this.env.CONTAINER_IMAGE;
+      const namedImage = container.images?.base;
       if (configuredImage !== undefined && !/^registry\.cloudflare\.com\/[a-f0-9]{32}\/[a-z0-9][a-z0-9._/-]*@sha256:[a-f0-9]{64}$/.test(configuredImage)) {
         throw new Error("Writer image must be an immutable Cloudflare registry digest");
       }
-      if (this.env.WRITER_MODE === "rehearsal" && !configuredImage) {
+      if (this.env.WRITER_MODE === "rehearsal" && !configuredImage && !namedImage) {
         throw new Error("Storage rehearsal requires the immutable writer image");
       }
       stage = "start";
       container.start({
-        image: configuredImage ?? container.images.base,
+        image: namedImage ?? configuredImage,
         instance: "basic",
         enableInternet: internet,
         entrypoint: ["sleep", "1200"],

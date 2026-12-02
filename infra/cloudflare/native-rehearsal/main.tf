@@ -36,6 +36,15 @@ variable "run_id" {
   }
 }
 variable "expires_at" { type = string }
+variable "prepared_worker_version_id" {
+  description = "A named-image Worker version prepared by the versioned Wrangler build step."
+  type        = string
+  default     = null
+}
+variable "prepared_expires_at" {
+  type    = string
+  default = null
+}
 variable "enable_rehearsal" {
   type    = bool
   default = false
@@ -93,7 +102,7 @@ resource "cloudflare_workers_deployment" "probe" {
   account_id  = var.account_id
   script_name = cloudflare_worker.probe.name
   strategy    = "percentage"
-  versions    = [{ version_id = cloudflare_worker_version.probe.id, percentage = 100 }]
+  versions    = [{ version_id = coalesce(var.prepared_worker_version_id, cloudflare_worker_version.probe.id), percentage = 100 }]
 }
 
 resource "cloudflare_workers_script_subdomain" "probe" {
@@ -123,7 +132,7 @@ resource "cloudflare_workers_cron_trigger" "probe" {
   depends_on  = [terraform_data.scratch_container]
   lifecycle {
     precondition {
-      condition     = !var.enable_rehearsal || try(timecmp(var.expires_at, plantimestamp()) > 0 && timecmp(var.expires_at, timeadd(plantimestamp(), "15m")) <= 0, false)
+      condition     = !var.enable_rehearsal || try(timecmp(coalesce(var.prepared_expires_at, var.expires_at), plantimestamp()) > 0 && timecmp(coalesce(var.prepared_expires_at, var.expires_at), timeadd(plantimestamp(), "15m")) <= 0, false)
       error_message = "Arm only with a fresh expiry less than 15 minutes away."
     }
   }
