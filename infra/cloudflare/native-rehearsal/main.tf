@@ -65,6 +65,7 @@ resource "cloudflare_worker_version" "probe" {
   containers         = [{ class_name = "MarketRiverWriter" }]
   exports = {
     MarketRiverWriter = { type = "durable-object", storage = "sqlite", container = "MarketRiverWriter" }
+    ArchiveGateway    = { type = "worker" }
   }
   modules = [for name in ["production-writer.mjs", "market-clock.mjs", "r2-writer-gateway.mjs"] : {
     name           = name
