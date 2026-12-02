@@ -6,3 +6,7 @@
 - Temporary backend credential and bootstrap credential were revoked and verified; the dedicated local Keychain entry was removed.
 
 For the next authorized attempt: verify the intended existing bucket and local Terraform bootstrap state rather than recreating it. Before terraform init, run a standalone signed ListObjectsV2 for the bucket root and then the configured workspace prefix; preserve the exact non-secret status and error code. Do not log headers, credential values or state. Only after both pass, run the two-client lock contention/readback check on a disposable state key. Stop before any secret-bearing apply if a gate fails. Never broaden the policy or disable locking to get a green test.
+
+## 21:39 UTC retry
+
+The existing private bucket and absent schedules passed preflight. A new two-hour account token was minted with exactly the bucket-item write permission group and the dedicated state bucket resource. After deriving the S3 credential using the documented SHA-256 method, a standalone path-style S3 ListObjectsV2 against the bucket root returned service code Unauthorized. The env:/ request and Terraform lock/apply stages were not reached. No conclusion about whether the cause was derivation, provisioning/propagation, or S3 authorization. A dashboard-issued R2 object credential scoped only to the state bucket is the next diagnostic control; verify it on the root and env:/ before any Terraform apply. Verified both retry credentials revoked, bootstrap entry removed, production deployment unchanged, and zero writer schedules.
