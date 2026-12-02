@@ -7,8 +7,15 @@ terraform {
     }
   }
   backend "s3" {
-    encrypt      = true
-    use_lockfile = true
+    # The 's3' protocol is served by R2, which encrypts objects at rest.
+    region                      = "auto"
+    skip_credentials_validation = true
+    skip_metadata_api_check     = true
+    skip_region_validation      = true
+    skip_requesting_account_id  = true
+    skip_s3_checksum            = true
+    use_path_style              = true
+    use_lockfile                = true
   }
 }
 
