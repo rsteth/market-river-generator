@@ -2,11 +2,9 @@
 mock_provider "cloudflare" {}
 
 variables {
-  account_id          = "00000000000000000000000000000000"
-  archive_access_key  = "00000000000000000000000000000000"
-  archive_secret_key  = "0000000000000000000000000000000000000000000000000000000000000000"
-  replicate_api_token = "mock-replicate"
-  public_base_url     = "https://reader.example.com"
+  account_id      = "00000000000000000000000000000000"
+  container_image = "registry.cloudflare.com/00000000000000000000000000000000/market-river@sha256:0000000000000000000000000000000000000000000000000000000000000000"
+  public_base_url = "https://reader.example.com"
 }
 
 run "default_has_no_triggers_and_no_public_writer" {
@@ -14,6 +12,16 @@ run "default_has_no_triggers_and_no_public_writer" {
   assert {
     condition     = length(cloudflare_workers_cron_trigger.writer.schedules) == 0 && !cloudflare_workers_script_subdomain.writer.enabled && !cloudflare_workers_script_subdomain.writer.previews_enabled
     error_message = "Default deployment must not accept public or scheduled requests."
+  }
+  assert {
+    condition = alltrue([
+      for b in cloudflare_worker_version.writer.bindings : !contains(["secret_text", "secret_key"], b.type)
+      ]) && anytrue([
+      for b in cloudflare_worker_version.writer.bindings : b.type == "r2_bucket" && b.name == "ARCHIVE" && b.bucket_name == "market-river-archive"
+      ]) && anytrue([
+      for b in cloudflare_worker_version.writer.bindings : b.type == "secrets_store_secret" && b.secret_name == "MARKET_RIVER_REPLICATE_API_TOKEN"
+    ])
+    error_message = "The archive must be keyless and Replicate must be bound by reference."
   }
 }
 

@@ -21,17 +21,16 @@ terraform {
 
 
 variable "account_id" { type = string }
-variable "archive_access_key" {
-  type      = string
-  sensitive = true
+variable "container_image" {
+  type = string
+  validation {
+    condition     = can(regex("^registry[.]cloudflare[.]com/[0-9a-f]{32}/[a-z0-9][a-z0-9._/-]*@sha256:[0-9a-f]{64}$", var.container_image))
+    error_message = "Use an immutable Cloudflare registry image digest."
+  }
 }
-variable "archive_secret_key" {
-  type      = string
-  sensitive = true
-}
-variable "replicate_api_token" {
-  type      = string
-  sensitive = true
+variable "secrets_store_id" {
+  type    = string
+  default = "da61f9ea81714425bf353a71b5ac8630"
 }
 variable "public_base_url" {
   type = string
@@ -51,10 +50,10 @@ variable "aws_writer_fence_verified" {
 }
 
 locals {
-  writer       = "market-river-writer"
-  archive      = "market-river-archive"
-  writer_crons = ["45 13,14 * * MON-FRI", "15 17,18 * * MON-FRI", "20 17,18,20,21 * * MON-FRI"]
-  r2_endpoint  = "https://${var.account_id}.r2.cloudflarestorage.com"
+  writer          = "market-river-writer"
+  archive         = "market-river-archive"
+  writer_crons    = ["45 13,14 * * MON-FRI", "15 17,18 * * MON-FRI", "20 17,18,20,21 * * MON-FRI"]
+  provider_secret = "MARKET_RIVER_REPLICATE_API_TOKEN"
 }
 
 resource "cloudflare_worker_version" "writer" {
@@ -64,7 +63,7 @@ resource "cloudflare_worker_version" "writer" {
   main_module        = "production-writer.mjs"
   annotations        = { workers_message = "Market River writer managed by Terraform; cron managed separately" }
   containers         = [{ class_name = "MarketRiverWriter" }]
-  modules = [for name in ["production-writer.mjs", "market-clock.mjs"] : {
+  modules = [for name in ["production-writer.mjs", "market-clock.mjs", "r2-writer-gateway.mjs"] : {
     name           = name
     content_type   = "application/javascript+module"
     content_base64 = filebase64("${path.module}/../../../edge/${name}")
@@ -73,16 +72,16 @@ resource "cloudflare_worker_version" "writer" {
     { name = "WRITER", type = "durable_object_namespace", class_name = "MarketRiverWriter" },
     { name = "WRITER_MODE", type = "plain_text", text = "live" },
     { name = "S3_BUCKET", type = "plain_text", text = local.archive },
-    { name = "R2_S3_ENDPOINT", type = "plain_text", text = local.r2_endpoint },
+    { name = "ARCHIVE", type = "r2_bucket", bucket_name = local.archive },
+    { name = "CONTAINER_IMAGE", type = "plain_text", text = var.container_image },
     { name = "PUBLIC_BASE_URL", type = "plain_text", text = var.public_base_url },
-    { name = "AWS_ACCESS_KEY_ID", type = "secret_text", text = var.archive_access_key },
-    { name = "AWS_SECRET_ACCESS_KEY", type = "secret_text", text = var.archive_secret_key },
-    { name = "REPLICATE_API_TOKEN", type = "secret_text", text = var.replicate_api_token },
+    { name = "REPLICATE_API_TOKEN", type = "secrets_store_secret", store_id = var.secrets_store_id, secret_name = local.provider_secret },
   ]
   lifecycle {
+    create_before_destroy = true
     precondition {
-      condition     = can(regex("^[0-9a-f]{32}$", var.archive_access_key)) && can(regex("^[0-9a-f]{64}$", var.archive_secret_key)) && length(trimspace(var.replicate_api_token)) > 0
-      error_message = "Supply the scoped R2 S3 pair and existing Replicate token without exposing values."
+      condition     = startswith(var.container_image, "registry.cloudflare.com/${var.account_id}/")
+      error_message = "Use an image from the target Cloudflare account registry."
     }
   }
 }
