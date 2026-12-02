@@ -104,11 +104,23 @@ resource "cloudflare_workers_script_subdomain" "probe" {
   depends_on       = [cloudflare_workers_deployment.probe]
 }
 
+# Provider 5.29.0 can attach a class but cannot register a new Container
+# application. Keep the scoped, idempotent control-plane step in this graph.
+resource "terraform_data" "scratch_container" {
+  triggers_replace = [cloudflare_worker.probe.id, filesha256("${path.module}/ensure_container.py")]
+  depends_on       = [cloudflare_workers_script_subdomain.probe]
+  provisioner "local-exec" {
+    command     = "python3 ensure_container.py $MR_SCRATCH_ACCOUNT"
+    working_dir = path.module
+    environment = { MR_SCRATCH_ACCOUNT = var.account_id }
+  }
+}
+
 resource "cloudflare_workers_cron_trigger" "probe" {
   account_id  = var.account_id
   script_name = cloudflare_worker.probe.name
   schedules   = var.enable_rehearsal ? [{ cron = "* * * * *" }] : []
-  depends_on  = [cloudflare_workers_script_subdomain.probe]
+  depends_on  = [terraform_data.scratch_container]
   lifecycle {
     precondition {
       condition     = !var.enable_rehearsal || try(timecmp(var.expires_at, plantimestamp()) > 0 && timecmp(var.expires_at, timeadd(plantimestamp(), "15m")) <= 0, false)
