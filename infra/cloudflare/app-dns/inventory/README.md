@@ -1,0 +1,5 @@
+# Registrar inventory notes
+
+- Gather Motion: Namecheap Advanced DNS showed exactly apex A and www CNAME under Host Records. DNSSEC was off. The separate registrar forwarding-only SPF and auto-generated MX are not needed per owner. Verify registrar domain settings for separate redirects/Dynamic DNS before moving delegation; the www redirect currently comes from AWS and remains untouched by the DNS-only plan.
+- Reads: verified apex Namecheap ALIAS to its CloudFront distribution, origin A, ACM certificate-validation CNAME, parked www CNAME, and the first ACME delegated NS in the main table. Both public authorities separately returned all four delegated servers and the public profile verification TXT name was confirmed. DNSSEC was off. Namecheap folds additional entries behind Show More, so the exact full inventory is not marked complete. Do not substitute the visible first five for the full export or copy transient CloudFront addresses.
+- No provider zone or nameservers were changed. No sign-in or production HTTP routing changes follow from this inventory.
