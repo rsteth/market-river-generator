@@ -53,6 +53,17 @@ variable "records" {
   }
 }
 
+locals {
+  apex_addresses = [
+    for r in values(var.records) : r
+    if r.name == var.domain && contains(["A", "AAAA", "CNAME"], r.type)
+  ]
+  reads_acme_servers = toset([
+    for r in values(var.records) : trimsuffix(r.content, ".")
+    if r.name == "_acme-challenge.reads.sh" && r.type == "NS"
+  ])
+}
+
 resource "cloudflare_zone" "app" {
   account = { id = var.account_id }
   name    = var.domain
@@ -61,13 +72,27 @@ resource "cloudflare_zone" "app" {
   lifecycle {
     prevent_destroy = true
     precondition {
-      condition = var.domain == "reads.sh" ? anytrue([
-        for r in values(var.records) :
-        r.name == var.domain && r.type == "CNAME" && trimsuffix(r.content, ".") == "d1erj1b5tl5ert.cloudfront.net"
-        ]) : anytrue([
-        for r in values(var.records) : r.name == var.domain && r.type == "A" && r.content == "54.156.71.12"
-      ])
-      error_message = "The current AWS origin must be present throughout DNS staging."
+      condition = length(local.apex_addresses) == 1 && (
+        var.domain == "reads.sh" ? anytrue([
+          for r in local.apex_addresses : r.type == "CNAME" && trimsuffix(r.content, ".") == "d1erj1b5tl5ert.cloudfront.net"
+          ]) : anytrue([
+          for r in local.apex_addresses : r.type == "A" && r.content == "54.156.71.12"
+        ])
+      )
+      error_message = "The current AWS origin must be the single apex address throughout DNS staging."
+    }
+    precondition {
+      condition = var.domain != "reads.sh" || (
+        local.reads_acme_servers == toset([
+          "ns-147.awsdns-18.com",
+          "ns-990.awsdns-59.net",
+          "ns-1509.awsdns-60.org",
+          "ns-1583.awsdns-05.co.uk",
+        ]) &&
+        anytrue([for r in values(var.records) : r.name == "origin.reads.sh" && r.type == "A" && r.content == "100.27.174.102"]) &&
+        anytrue([for r in values(var.records) : r.name == "openai-business-profile.reads.sh" && r.type == "TXT"])
+      )
+      error_message = "Keep the verified Reads studio origin, ACME delegation and verification TXT while traffic is on AWS."
     }
   }
 }
