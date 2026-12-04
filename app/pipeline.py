@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -16,8 +15,9 @@ from app.metadata import failure_metadata, model_metadata, pipeline_run_artifact
 from app.prompt_registry import load_active_prompt_template
 from app.prompts import PromptTemplate, compose_prompt
 from app.publish import PublishedObject, Publisher, StagedPublishResult
+from app.run_id import deterministic_run_id
 from app.session import (
-    CLOSE_FETCH_ATTEMPTS, CLOSE_POLL_SECONDS, NEW_YORK, assess_slot, has_session_equity_bars, parse_timestamp,
+    CLOSE_FETCH_ATTEMPTS, CLOSE_POLL_SECONDS, assess_slot, has_session_equity_bars, parse_timestamp,
 )
 from app.state import derive_visual_state
 
@@ -351,12 +351,6 @@ def _variant_run_id(base_run_id: str, weather_condition: str, weather_conditions
     if len(weather_conditions) == 1:
         return base_run_id
     return f"{base_run_id}-{weather_condition}"
-
-
-def deterministic_run_id(request: RunRequest, created_at: str) -> str:
-    date = parse_timestamp(request.scheduled_at or created_at).astimezone(NEW_YORK).date().isoformat()
-    weather = ",".join(request.weather_conditions)
-    return hashlib.sha256(f"{date}:{request.slot}:{weather}".encode("utf-8")).hexdigest()[:12]
 
 
 def _elapsed_ms(started_at: float) -> int:

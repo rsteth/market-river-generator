@@ -1,0 +1,9 @@
+{
+  "calendar": "NYSE",
+  "version": "5.4.0",
+  "startAt": "2026-07-01T07:00:00Z",
+  "endAt": "2027-12-01T08:00:00Z",
+  "maxWriterDelayMs": 1200000,
+  "weather": ["sunny", "cloudy", "rainy"],
+  "events": [["2026-11-27", "close", "2026-11-27T18:20:00Z", "e9a582172e7e"]]
+}
