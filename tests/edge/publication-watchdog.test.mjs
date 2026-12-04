@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { test } from "node:test";
-import { checkSlot, MINUTE, planTick, recordOnce, verifyPublication } from "../../edge/publication-verifier.mjs";
+import {
+  AlertOutbox, checkSlot, inspectPublication, MINUTE, planTick, recordAlertOnce, recordOnce, verifyPublication,
+} from "../../edge/publication-verifier.mjs";
 
 const ORIGIN = "https://archive.invalid";
 const WEATHER = ["sunny", "cloudy", "rainy"];
@@ -73,12 +75,26 @@ class Archive {
 }
 
 class Store {
-  data = new Map();
   lock = Promise.resolve();
+  constructor(data = new Map()) { this.data = data; }
   get(key) { return this.data.get(key); }
-  put(key, value) { this.data.set(key, value); }
+  list({ prefix, limit }) {
+    return new Map([...this.data].filter(([key]) => key.startsWith(prefix)).sort().slice(0, limit));
+  }
   transaction(transaction) {
-    const next = this.lock.then(() => transaction(this));
+    const next = this.lock.then(async () => {
+      const staged = new Map(this.data);
+      const value = await transaction({
+        get: key => staged.get(key),
+        put: (key, row) => staged.set(key, row),
+        delete: key => staged.delete(key),
+      });
+      this.beforeCommit?.();
+      this.data.clear();
+      for (const [key, row] of staged) this.data.set(key, row);
+      this.afterCommit?.();
+      return value;
+    });
     this.lock = next.catch(() => {});
     return next;
   }
@@ -170,6 +186,12 @@ test("pre-deadline reads retry; terminal alerts dedupe across duplicate invocati
   const outcomes = await Promise.all([0, 1].map(() =>
     checkSlot(state, reader, ORIGIN, terminal, target.intended + 45 * MINUTE, log)));
   assert.deepEqual(outcomes.sort(), ["already_recorded", "not_verified"]);
+  assert.equal(logs.length, 0);
+  const outbox = new AlertOutbox(state, event => {
+    logs.push(event);
+    return "synthetic_sink_accepted";
+  });
+  assert.deepEqual(await outbox.drain(), { attempted: 1, acknowledged: 1, retry: 0 });
   assert.equal(logs.length, 1);
   assert.equal(logs[0].alertId, "market-river:2026-11-25/open");
   assert.equal(logs[0].reason, "manifest_incomplete_weather_set");
@@ -189,4 +211,113 @@ test("a partial set becoming complete on retry does not alert", async () => {
   reader.set("/manifests/recent.json", { items: reader.items });
   assert.equal(await checkSlot(state, reader, ORIGIN, target, target.intended + 40 * MINUTE, log), "published");
   assert.deepEqual(alerts, []);
+});
+
+const pendingKey = alertId => "outbox:pending:" + alertId;
+const receiptKey = alertId => "outbox:receipt:" + alertId;
+const failedTarget = { ...target, alert: true };
+const slotAlert = "market-river:" + target.id;
+const slotKey = "slot:" + target.id;
+const checked = target.intended + 45 * MINUTE;
+
+test("a crash after verdict commit leaves a pending alert recoverable on a quiet tick after restart", async () => {
+  const archive = new Archive(); // All reads return 404.
+  const state = new Store();
+  state.afterCommit = () => { throw new Error("forced crash after durable commit"); };
+  await assert.rejects(checkSlot(state, archive, ORIGIN, failedTarget, checked), /forced crash/);
+  assert.equal(state.get(slotKey).status, "not_verified");
+  assert.deepEqual(state.get(pendingKey(slotAlert)), state.get(slotKey));
+  assert.equal(state.get(receiptKey(slotAlert)), undefined);
+
+  const restarted = new Store(state.data);
+  const emitted = [];
+  const transport = new AlertOutbox(restarted, event => {
+    emitted.push(event);
+    return "worker_log_call_returned";
+  }, () => checked + 70 * MINUTE);
+  const attemptCount = archive.attempts.length;
+  await inspectPublication(calendar, checked + 70 * MINUTE, {
+    OBSERVE_NOT_BEFORE: calendar.startAt,
+    ARCHIVE_READER: archive,
+    ARCHIVE_ORIGIN: ORIGIN,
+  }, restarted, transport);
+  assert.equal(archive.attempts.length, attemptCount); // Outside original slot window.
+  assert.equal(emitted.length, 1);
+  assert.equal(emitted[0].alertId, slotAlert);
+  assert.equal(restarted.get(pendingKey(slotAlert)), undefined);
+  assert.deepEqual(restarted.get(receiptKey(slotAlert)), {
+    alertId: slotAlert,
+    boundary: "worker_log_call_returned",
+    acknowledgedAt: new Date(checked + 70 * MINUTE).toISOString(),
+    externalDelivery: "unverified",
+  });
+  assert.deepEqual(restarted.get(slotKey), emitted[0]); // Durable audit remains after log submission.
+});
+
+test("aborting the verdict transaction leaves neither a terminal decision nor a pending alert", async () => {
+  const state = new Store();
+  state.beforeCommit = () => { throw new Error("forced rollback before commit"); };
+  const archive = new Archive();
+  await assert.rejects(checkSlot(state, archive, ORIGIN, failedTarget, checked), /forced rollback/);
+  assert.equal(state.get(slotKey), undefined);
+  assert.equal(state.get(pendingKey(slotAlert)), undefined);
+  state.beforeCommit = undefined;
+  assert.equal(await checkSlot(state, archive, ORIGIN, failedTarget, checked), "not_verified");
+  assert.ok(state.get(pendingKey(slotAlert)));
+});
+
+test("sink errors leave the alert pending; an unacknowledged send retries with the same id", async () => {
+  const state = new Store();
+  await checkSlot(state, new Archive(), ORIGIN, failedTarget, checked);
+  const pending = state.get(pendingKey(slotAlert));
+  const attempts = [];
+  const actions = new Map(); // Synthetic sink's application-level idempotency ledger.
+  let online = false;
+  const submit = event => {
+    attempts.push(event);
+    if (!online) throw new Error("forced transport failure before acceptance");
+    if (!actions.has(event.alertId)) actions.set(event.alertId, event);
+    return "synthetic_sink_accepted";
+  };
+
+  const outbox = new AlertOutbox(state, submit);
+  assert.deepEqual(await outbox.drain(), { attempted: 1, acknowledged: 0, retry: 1 });
+  assert.equal(actions.size, 0);
+  assert.equal(state.get(receiptKey(slotAlert)), undefined);
+  assert.deepEqual(state.get(pendingKey(slotAlert)), pending);
+
+  online = true;
+  state.beforeCommit = () => { throw new Error("forced failure after sink accept, before ack commit"); };
+  assert.deepEqual(await outbox.drain(), { attempted: 1, acknowledged: 0, retry: 1 });
+  assert.equal(actions.size, 1);
+  assert.equal(state.get(receiptKey(slotAlert)), undefined);
+  assert.deepEqual(state.get(pendingKey(slotAlert)), pending);
+
+  const restarted = new Store(state.data);
+  const replacement = new AlertOutbox(restarted, submit);
+  assert.deepEqual(await replacement.drain(), { attempted: 1, acknowledged: 1, retry: 0 });
+  assert.equal(attempts.length, 3);
+  assert(attempts.every(event => event.alertId === slotAlert));
+  assert.deepEqual(attempts[1], attempts[2]);
+  assert.equal(actions.size, 1); // At-least-once transport, one action at an idempotent sink.
+  assert.equal(restarted.get(receiptKey(slotAlert)).externalDelivery, "unverified");
+  assert.deepEqual(await replacement.drain(), { attempted: 0, acknowledged: 0, retry: 0 });
+});
+
+test("concurrent drains coalesce and batches are bounded; repeated health identity is one event", async () => {
+  const state = new Store();
+  const health = i => ({ alertId: "health:" + i, event: "market_river_watchdog_health" });
+  for (let i = 0; i < 9; i++) assert.equal(await recordAlertOnce(state, health(i).alertId, health(i)), true);
+  assert.equal(await recordAlertOnce(state, health(0).alertId, health(0)), false);
+  const emitted = [];
+  const outbox = new AlertOutbox(state, async event => {
+    emitted.push(event.alertId);
+    return "synthetic_sink_accepted";
+  });
+  const earlier = outbox.drain();
+  assert.equal(earlier, outbox.drain());
+  assert.deepEqual(await earlier, { attempted: 8, acknowledged: 8, retry: 0 });
+  assert.deepEqual(await outbox.drain(), { attempted: 1, acknowledged: 1, retry: 0 });
+  assert.equal(emitted.length, 9);
+  assert.equal(new Set(emitted).size, 9);
 });

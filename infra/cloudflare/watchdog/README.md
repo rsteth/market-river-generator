@@ -4,7 +4,7 @@ This is a **separate, read-only watchdog**, not an amendment to the render
 schedule. Its only service binding reaches the deployed reader. It has no
 R2, writer, Containers, or Secrets Store binding and calls neither market
 data nor Replicate. The watchdog's SQLite Durable Object stores only its
-own de-duplication decisions and successful proof hashes. No new public
+own verdicts, proof hashes and alert outbox records. No new public
 hostname, preview URL, route, queue, or change to either existing Worker.
 
 ## What counts as published
@@ -13,8 +13,8 @@ The compiler combines the writer's Pacific candidates with its pinned NYSE
 session predicate (including shortened days) and computes the same
 deterministic session-date/slot/full-weather run IDs. Cron observes the due
 slot at +35 minutes and retries read-only at five-minute intervals. At +45
-minutes without proof it stores one terminal result and emits one structured
-error event per New York date and slot. It can catch up until +100 minutes
+minutes without proof it stores one terminal result and one durable alert ID
+per New York date and slot. It can catch up until +100 minutes
 if individual watchdog invocations were delayed, but cannot prove an exact
 publication timestamp between observations. A transport error and an absent
 publication retain distinct reasons. An alert is not an instruction to
@@ -32,15 +32,41 @@ or CDN availability probe. Worst case per proof attempt: 8 archive GETs,
 512 KiB per JSON, 4 MiB per image, an 8-second request timeout signal, and
 sequential asset verification. Paid generation is never on the retry path.
 
-The operator event is `market_river_publication_alert` with a stable
-`alertId`. Filter Workers Logs for that event and
-`market_river_watchdog_health`. Transactional deduplication prevents a replay
-from emitting a second error; successful transaction followed by process
-failure could prevent the corresponding log from reaching a sink. Logs
-are **not** a configured pager. Before relying on push notifications, connect
-an approved sink and verify delivery and deduplication on a synthetic failure.
-An independent heartbeat monitor is needed to detect a complete watchdog
-outage (no invocation for the entire catch-up window).
+### Alert persistence and delivery
+
+At +45 minutes a missing slot and its pending alert are written in the same
+watchdog SQLite transaction. Calendar-health alerts use the same path.
+Every eligible five-minute weekday tick drains up to eight pending alerts,
+including quiet ticks when no slot is due. If the runtime stops after the
+verdict commit or submission throws, the next available tick retries from
+the original event. A pause in watchdog scheduling postpones that sweep; an
+independent heartbeat is still needed to detect a complete watchdog outage.
+
+There is one canonical alert ID per slot, not a guarantee of one transport
+submission. A failure after a sink accepts the alert but before the watchdog
+commits that acknowledgement can replay the same payload and `alertId`.
+Configure a sink to de-duplicate on `alertId` before sending notifications.
+The current implementation submits `market_river_publication_alert` and
+`market_river_watchdog_health` to Workers logging. A durable receipt with
+`boundary: worker_log_call_returned` proves only that the log call returned.
+It **does not** prove Cloudflare ingested the event or any destination received
+it. The original verdict remains in private SQLite alongside the receipt and
+`externalDelivery: unverified`; a successful call does not erase that audit
+evidence. `market_river_outbox_retry` is diagnostic, not a page.
+
+**Hosted acceptance, not yet run:** In an isolated scratch watchdog with
+only a synthetic archive and an approved, non-production test sink that
+cannot trigger generation, force a runtime stop (1) after the verdict and
+pending row commit but before logging, and (2) after the sink accepts but
+before acknowledgement is recorded. Restart and drive the next quiet
+tick. Verify the transaction and pending rows in scratch, confirm the
+expected structured alert by `alertId` in Workers Logs, and separately
+observe the sink's receipt for that same ID and one deduplicated action.
+Check an unavailable sink retains pending work and recovers after restart.
+Do not infer delivery, retention, or integration support from the local
+Terraform test. Do not enable operator paging until the full destination
+test and a paging/receipt reconciliation procedure both pass. Do not re-use
+pre-outbox scratch state; it can contain verdicts without an outbox record.
 
 ## Stage and arm separately
 
@@ -80,7 +106,8 @@ test calendar for a deployed plan.**
 3. After approval and rehearsal, use the *same* inputs and
    `enable_schedule=true`, review the saved plan for exactly one cron change
    (`*/5 * * * MON-FRI`), apply only that plan, and read back the schedule and
-   the first eligible proof event. To back it out, set `enable_schedule=false`
+   the first eligible proof event. Pending outbox items survive a disarm.
+   To back it out, set `enable_schedule=false`
    and read back an empty watchdog schedule; no effect on AWS or Cloudflare
    image writers. Disarm this watchdog before a planned multi-slot writer
    outage/rollback so it does not page for intentionally absent images.

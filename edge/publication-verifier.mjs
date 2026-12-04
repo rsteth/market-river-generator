@@ -197,10 +197,104 @@ export async function checkSlot(storage, reader, origin, target, now, log = cons
     checkedAt: new Date(now).toISOString(),
     ...result,
   };
-  if (!await recordOnce(storage, key, event)) return "already_recorded";
-  if (result.status === "published") log.info(JSON.stringify(event));
-  else log.error(JSON.stringify({
-    ...event, next: "Inspect writer outcomes and claims; do not delete claims or force a paid rerender.",
-  }));
+  if (result.status === "published") {
+    if (!await recordOnce(storage, key, event)) return "already_recorded";
+    log.info(JSON.stringify(event));
+  } else {
+    event.next = "Inspect writer outcomes and claims; do not delete claims or force a paid rerender.";
+    if (!await recordAlertOnce(storage, key, event)) return "already_recorded";
+  }
   return result.status;
+}
+
+const OUTBOX_PREFIX = "outbox:pending:";
+const RECEIPT_PREFIX = "outbox:receipt:";
+const OUTBOX_LIMIT = 8;
+
+export async function recordAlertOnce(storage, key, event) {
+  return storage.transaction(async transaction => {
+    if (await transaction.get(key)) return false;
+    await transaction.put(key, event);
+    await transaction.put(OUTBOX_PREFIX + event.alertId, event);
+    return true;
+  });
+}
+
+export function submitAlertToWorkerLog(event) {
+  console.error(JSON.stringify(event));
+  // This only acknowledges the call returning, not log ingestion or delivery
+  // to an operator. Never use this receipt as a claim that somebody was paged.
+  return "worker_log_call_returned";
+}
+
+export class AlertOutbox {
+  #active;
+
+  constructor(storage, submit, now = Date.now) {
+    this.storage = storage;
+    this.submit = submit;
+    this.now = now;
+  }
+
+  drain() {
+    // Multiple inspect RPCs on one DO can interleave at awaits. Coalesce
+    // in-flight drains; a replacement DO can continue from on-disk state.
+    this.#active ??= this.#drain().finally(() => { this.#active = undefined; });
+    return this.#active;
+  }
+
+  async #drain() {
+    const batch = await this.storage.list({ prefix: OUTBOX_PREFIX, limit: OUTBOX_LIMIT });
+    const remaining = { attempted: 0, acknowledged: 0, retry: 0 };
+    for (const [key, event] of batch) {
+      remaining.attempted++;
+      try {
+        const boundary = await this.submit(event);
+        if (!["worker_log_call_returned", "synthetic_sink_accepted"].includes(boundary)) {
+          throw new Error("Alert submission was not acknowledged");
+        }
+        // If execution stops between submit and this commit, the next tick
+        // may submit again. Never acknowledge first: duplicates can be
+        // coalesced by alertId, but a silently missing alert cannot.
+        await this.storage.transaction(async transaction => {
+          if (!await transaction.get(key)) return;
+          await transaction.put(RECEIPT_PREFIX + event.alertId, {
+            alertId: event.alertId,
+            boundary,
+            acknowledgedAt: new Date(this.now()).toISOString(),
+            externalDelivery: "unverified",
+          });
+          await transaction.delete(key);
+        });
+        remaining.acknowledged++;
+      } catch {
+        // Keep the original event pending; avoid logging sink errors (external
+        // systems may include sensitive URLs or tokens in error strings).
+        remaining.retry++;
+      }
+    }
+    return remaining;
+  }
+}
+
+export async function inspectPublication(calendar, timestamp, env, storage, outbox, log = console) {
+  try {
+    const plan = planTick(calendar, timestamp, env.OBSERVE_NOT_BEFORE);
+    if (plan.issue) {
+      const event = {
+        event: "market_river_watchdog_health",
+        alertId: "market-river:watchdog:" + plan.issue + ":" + calendar.endAt,
+        status: plan.issue,
+        coverageEnds: calendar.endAt,
+        next: "Rebuild from the writer's pinned NYSE calendar and deploy overlapping coverage.",
+      };
+      await recordAlertOnce(storage, event.alertId, event);
+    }
+    for (const target of plan.targets) {
+      await checkSlot(storage, env.ARCHIVE_READER, env.ARCHIVE_ORIGIN, target, timestamp, log);
+    }
+  } finally {
+    const drained = await outbox.drain();
+    if (drained.retry) log.warn(JSON.stringify({ event: "market_river_outbox_retry", count: drained.retry }));
+  }
 }
