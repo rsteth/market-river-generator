@@ -32,6 +32,22 @@ variable "domain" {
   }
 }
 
+variable "existing_zone_id" {
+  description = "ID of an independently verified pending zone bootstrapped without nameserver changes. Null creates a new zone."
+  type        = string
+  default     = null
+  validation {
+    condition     = var.existing_zone_id == null ? true : can(regex("^[0-9a-f]{32}$", var.existing_zone_id))
+    error_message = "Use the exact independently verified Cloudflare zone ID."
+  }
+}
+
+import {
+  for_each = var.existing_zone_id == null ? {} : { verified = var.existing_zone_id }
+  to       = cloudflare_zone.app
+  id       = each.value
+}
+
 variable "records" {
   description = "Exact records from verified registrar inventory; stable keys distinguish multi-value records."
   type = map(object({
