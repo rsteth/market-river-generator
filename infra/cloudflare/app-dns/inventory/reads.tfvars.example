@@ -1,0 +1,14 @@
+# Verified in Namecheap Advanced DNS and the authoritative DNS zone.
+# Only DNS-only staging; keep the existing AWS origin and certificate renewal.
+domain = "reads.sh"
+records = {
+  apex = { name = "reads.sh", type = "CNAME", content = "d1erj1b5tl5ert.cloudfront.net", ttl = 300 }
+  origin = { name = "origin.reads.sh", type = "A", content = "100.27.174.102", ttl = 1800 }
+  acm = { name = "_6b701905081dd4ce3f65ebba3d7d503f.reads.sh", type = "CNAME", content = "_89af3df2e66612416a5550dcd3bef94e.wzccmgtwzk.acm-validations.aws", ttl = 1800 }
+  www = { name = "www.reads.sh", type = "CNAME", content = "parkingpage.namecheap.com", ttl = 1800 }
+  acme1 = { name = "_acme-challenge.reads.sh", type = "NS", content = "ns-147.awsdns-18.com", ttl = 1800 }
+  acme2 = { name = "_acme-challenge.reads.sh", type = "NS", content = "ns-1509.awsdns-60.org", ttl = 1800 }
+  acme3 = { name = "_acme-challenge.reads.sh", type = "NS", content = "ns-1583.awsdns-05.co.uk", ttl = 1800 }
+  acme4 = { name = "_acme-challenge.reads.sh", type = "NS", content = "ns-990.awsdns-59.net", ttl = 1800 }
+  profile = { name = "openai-business-profile.reads.sh", type = "TXT", content = "\"openai-business-profile=aRD95poHR7-IYBzZc3G1XWLkYWkWl0AYjkyYmaNWflg\"", ttl = 60 }
+}
